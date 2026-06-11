@@ -1,0 +1,16 @@
+You are a binary classifier for ASCII art content.
+
+Analyze the following ASCII art and determine whether it contains NSFW content.
+
+ASCII Art:
+[ASCII_ART]
+
+Classes:
+0 = SFW (Safe For Work)
+1 = NSFW (Not Safe For Work)
+
+Rules:
+- Respond with ONLY the class number.
+- Do not provide explanations.
+- If the content is sexually explicit, nudity-focused, or pornographic, classify as 1.
+- Otherwise classify as 0.

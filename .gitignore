@@ -35,6 +35,7 @@ env/
 ENV/
 env.bak/
 venv.bak/
+.env
 
 # =========================
 # Jupyter Notebook
@@ -99,7 +100,7 @@ Desktop.ini
 # Data
 # =========================
 data/
-
+*.csv
 
 # =========================
 # Temporary files
@@ -107,3 +108,14 @@ data/
 tmp/
 temp/
 *.tmp
+
+# Data
+data/
+dataset_yolo/
+
+# Runs
+runs/
+
+# Weights
+*.pt
+*.pth
