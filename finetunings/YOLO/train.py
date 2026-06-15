@@ -24,9 +24,10 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
     model = YOLO(modelo_base)
 
     # 2. Dispara o loop de treinamento
+    # 2. Dispara o loop de treinamento com o feijão com arroz simétrico
     model.train(
         data=dataset_path,
-        project=os.path.abspath("runs"),  # Força salvar direto em runs/ sem o 'classify/' automático
+        project=os.path.abspath("runs"),  
         name=run_name,
         device=0,
         epochs=epochs,
@@ -38,15 +39,22 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
         optimizer=optimizer,
         lr0=lr0,
         patience=patience,
-        erasing=0.0,
-        fliplr=0.5,
-        flipud=0.5,
-        mosaic=0.0,
-        mixup=0.0,
-        auto_augment=None,
+        
+        # --- CONFIGURAÇÃO DE AUGMENTATIONS SINCRONIZADA ---
+        fliplr=0.5,         # Espelhamento Horizontal (Simétrico)
+        flipud=0.5,         # Espelhamento Vertical (Simétrico)
+        translate=0.05,     # Translação pura de até 5% (Sem deformação)
+        degrees=0.0,        # Bloqueado para evitar interpolação destrutiva
+        scale=0.00,
+        erasing=0.0,        # Desativado em conformidade com o pipeline principal
+        
+        # --- BLOQUEIO DOS FILTROS DE COR E PRODUÇÃO ---
         hsv_h=0.0,
         hsv_s=0.0,
         hsv_v=0.0,
+        mosaic=0.0,
+        mixup=0.0,
+        auto_augment=None,
     )
 
     # Captura o caminho físico absoluto onde o YOLO salvou esta run específica

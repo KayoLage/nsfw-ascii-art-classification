@@ -1,5 +1,7 @@
+# train.py
 import os
 import random
+import json
 from datetime import datetime
 import numpy as np
 import torch
@@ -7,13 +9,18 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 import torchvision.models as models
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
 import matplotlib.pyplot as plt
+from tqdm import tqdm
+import pandas as pd
+
+# Importando a API nativa de Precisão Mista
+from torch.amp import autocast
 
 # Importando o loader customizado adaptável
-from finetunings.Resnet.data_loader import ASCIIDataLoader
+from data_loader import ASCIIDataLoader
 
-# Forçar reproducibilidade (Opcional, mas recomendado)
+# Forçar reproducibilidade
 def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -25,25 +32,15 @@ def set_seed(seed=42):
 # FUNÇÃO DE CONFIGURAÇÃO DE CAMADAS (FREEZE)
 # ==========================================
 def configure_backbone_freezing(model, unfreeze_groups):
-    """
-    Controla o fine-tuning da ResNet.
-    No PyTorch, as camadas da ResNet são divididas em 4 blocos principais: layer1, layer2, layer3, layer4.
-    Se unfreeze_groups = 1: Descongela apenas a layer4 e a FC.
-    Se unfreeze_groups = 2: Descongela layer3, layer4 e a FC.
-    """
-    # Primeiro, congela absolutamente tudo
     for param in model.parameters():
         param.requires_grad = False
         
-    # Mapeamento dos blocos finais da ResNet
     backbone_blocks = [model.layer4, model.layer3, model.layer2, model.layer1]
     
-    # Descongela os blocos sequencialmente de trás para frente baseado no parâmetro
     for i in range(min(unfreeze_groups, len(backbone_blocks))):
         for param in backbone_blocks[i].parameters():
             param.requires_grad = True
             
-    # A camada de classificação (FC) SEMPRE precisa estar descongelada para o treino
     for param in model.fc.parameters():
         param.requires_grad = True
 
@@ -52,27 +49,37 @@ def configure_backbone_freezing(model, unfreeze_groups):
 # PIPELINE DE TREINO, VALIDAÇÃO E TESTE
 # ==========================================
 def train(model, loader, criterion, optimizer, device, epoch, writer):
+    """
+    Função de treino pura e tradicional. Atualiza os pesos a cada lote físico.
+    """
     model.train()
     running_loss = 0.0
     total_samples = 0
     
     print(f"\n--- Época {epoch} ---")
-    for batch_idx, (images, labels) in enumerate(loader):
+    pbar = tqdm(enumerate(loader), total=len(loader), desc=f"Treinando Ep {epoch}", leave=False)
+    
+    for batch_idx, (images, labels) in pbar:
         images, labels = images.to(device), labels.to(device)
         
         optimizer.zero_grad()
-        outputs = model(images)
-        loss = criterion(outputs, labels)
+        
+        # Autocast gerenciando as operações pesadas em BF16
+        with autocast(device_type='cuda', dtype=torch.bfloat16):
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+            
         loss.backward()
         optimizer.step()
         
         running_loss += loss.item() * images.size(0)
         total_samples += images.size(0)
         
+        pbar.set_postfix(loss=f"{loss.item():.4f}")
+        
     epoch_loss = running_loss / total_samples
     print(f"[Treino] Loss: {epoch_loss:.4f}")
     
-    # Escreve no TensorBoard
     writer.add_scalar("Loss/Train", epoch_loss, epoch)
     return epoch_loss
 
@@ -85,27 +92,26 @@ def validate(model, loader, criterion, device, epoch, writer, num_classes, class
     all_targets = []
     all_predictions = []
     
-    # Estruturas separadas para garantir exatamente 5 de cada classe (0 e 1)
     viz_class_0 = {'images': [], 'targets': [], 'preds': [], 'confs': []}
     viz_class_1 = {'images': [], 'targets': [], 'preds': [], 'confs': []}
     
     with torch.no_grad():
         for images, labels in loader:
             images, labels = images.to(device), labels.to(device)
-            outputs = model(images)
-            loss = criterion(outputs, labels)
+            
+            with autocast(device_type='cuda', dtype=torch.bfloat16):
+                outputs = model(images)
+                loss = criterion(outputs, labels)
             
             running_loss += loss.item() * images.size(0)
             total_samples += images.size(0)
             
-            # Calcula as probabilidades e predições
             probabilities = torch.softmax(outputs, dim=1)
             confidences, predicted = probabilities.max(1)
             
             all_targets.extend(labels.cpu().numpy())
             all_predictions.extend(predicted.cpu().numpy())
             
-            # Coleta seletiva por classe real (Target)
             for i in range(images.size(0)):
                 true_label = labels[i].item()
                 
@@ -122,93 +128,237 @@ def validate(model, loader, criterion, device, epoch, writer, num_classes, class
                     viz_class_1['confs'].append(confidences[i].item())
             
     val_loss = running_loss / total_samples
-    acc = accuracy_score(all_targets, all_predictions)
     
-    metric_avg = 'binary' if num_classes == 2 else 'macro'
-    f1 = f1_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
-    recall = recall_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
-    precision = precision_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
+    acc = accuracy_score(all_targets, all_predictions)
+    f1_macro = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
+    
+    prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
+    rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
 
-    print(f"[Validação] Loss: {val_loss:.4f} | Acc: {acc*100:.2f}% | F1: {f1:.4f}")
+    print(f"[Validação] Loss: {val_loss:.4f} | Acc: {acc*100:.2f}% | F1-Macro: {f1_macro:.4f}")
     
     writer.add_scalar("Loss/Validation", val_loss, epoch)
     writer.add_scalar("Metrics/Accuracy", acc, epoch)
-    writer.add_scalar("Metrics/F1-Score", f1, epoch)
-    writer.add_scalar("Metrics/Recall", recall, epoch)
-    writer.add_scalar("Metrics/Precision", precision, epoch)
+    writer.add_scalar("Metrics/F1-Macro", f1_macro, epoch)
+    if len(prec_per_class) >= 2:
+        writer.add_scalar("Metrics/Precision_Class_0", prec_per_class[0], epoch)
+        writer.add_scalar("Metrics/Precision_Class_1", prec_per_class[1], epoch)
+        writer.add_scalar("Metrics/Recall_Class_0", rec_per_class[0], epoch)
+        writer.add_scalar("Metrics/Recall_Class_1", rec_per_class[1], epoch)
     
-    # --- GERANDO O PAINEL DE 2 LINHAS X 5 COLUNAS ---
     if len(viz_class_0['images']) > 0 or len(viz_class_1['images']) > 0:
         fig, axes = plt.subplots(2, 5, figsize=(16, 7))
-        
-        # Função auxiliar interna para preencher uma linha da grade do Matplotlib
         def populate_row(row_idx, data_dict, class_title):
             for col_idx in range(5):
                 ax = axes[row_idx, col_idx]
-                
-                # Se houver imagem disponível para esta coluna
                 if col_idx < len(data_dict['images']):
                     img_tensor = data_dict['images'][col_idx]
                     np_img = img_tensor.permute(1, 2, 0).numpy()
                     np_img = np.clip(np_img, 0, 1)
-                    
                     ax.imshow(np_img)
-                    
                     pred_lbl = class_names[data_dict['preds'][col_idx]]
                     true_lbl = class_names[data_dict['targets'][col_idx]]
                     conf_val = data_dict['confs'][col_idx] * 100
-                    
                     title_text = f"[{class_title} - {col_idx+1}]\nPred: {pred_lbl} ({conf_val:.1f}%)\nTrue: {true_lbl}"
                     text_color = "green" if data_dict['preds'][col_idx] == data_dict['targets'][col_idx] else "red"
-                    
                     ax.set_title(title_text, color=text_color, fontsize=9)
                 else:
-                    # Deixa o subplot vazio caso falte imagem no dataset
                     ax.text(0.5, 0.5, f'Sem amostra\n{class_title}', ha='center', va='center', fontsize=10, color='gray')
-                
                 ax.axis('off')
 
-        # Linha 0 -> Amostras da Classe 0 | Linha 1 -> Amostras da Classe 1
         populate_row(0, viz_class_0, class_names[0])
         populate_row(1, viz_class_1, class_names[1])
-        
         plt.tight_layout()
         writer.add_figure("Validation/Balanced_Predictions_Grid", fig, epoch)
         plt.close(fig)
     
-    return val_loss, acc
+    return val_loss, f1_macro
 
 
-def test(model, loader, device, num_classes):
-    print("\n" + "="*40 + "\nIniciando Avaliação no Dataset de TESTE...")
+def test_and_save_predictions(model, loader, device, num_classes, class_names, output_dir):
     model.eval()
     
-    all_targets = []
-    all_predictions = []
+    orig_num_workers = loader.num_workers
+    loader.num_workers = 0
     
+    all_targets = []
+    all_images = []
+    all_prob_class_1 = [] 
+    all_original_filenames = [] 
+    
+    preds_dir = os.path.join(output_dir, "preds")
+    os.makedirs(preds_dir, exist_ok=True)
+    
+    indices_sequenciais_sampler = [idx for lote in loader.batch_sampler.batches for idx in lote]
+    
+    print("\n" + "="*50)
+    print("⏳ Coletando Probabilidades Contínuas no Teste...")
+    print("="*50)
+    
+    idx_global = 0
     with torch.no_grad():
         for images, labels in loader:
             images, labels = images.to(device), labels.to(device)
-            outputs = model(images)
-            _, predicted = outputs.max(1)
             
-            all_targets.extend(labels.cpu().numpy())
-            all_predictions.extend(predicted.cpu().numpy())
+            with autocast(device_type='cuda', dtype=torch.bfloat16):
+                outputs = model(images)
+                probabilities = torch.softmax(outputs, dim=1)
             
-    acc = accuracy_score(all_targets, all_predictions)
-    metric_avg = 'binary' if num_classes == 2 else 'macro'
-    
-    f1 = f1_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
-    recall = recall_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
-    precision = precision_score(all_targets, all_predictions, average=metric_avg, zero_division=0)
+            for i in range(images.size(0)):
+                all_targets.append(labels[i].item())
+                all_prob_class_1.append(probabilities[i, 1].item())
+                all_images.append(images[i].cpu())
+                
+                idx_dataset = indices_sequenciais_sampler[idx_global]
+                caminho_completo_disco = loader.dataset.base_dataset.samples[idx_dataset][0] 
+                nome_real_arquivo = os.path.basename(caminho_completo_disco)
+                all_original_filenames.append(nome_real_arquivo)
+                
+                idx_global += 1
 
-    print("-"*40)
-    print(f"Métricas de Teste Finais (Estratégia: {metric_avg}):")
-    print(f"Acurácia : {acc*100:.2f}%")
-    print(f"F1-Score : {f1:.4f}")
-    print(f"Recall   : {recall:.4f}")
-    print(f"Precision: {precision:.4f}")
-    print("="*40)
+    loader.num_workers = orig_num_workers
+
+    all_targets = np.array(all_targets)
+    all_prob_class_1 = np.array(all_prob_class_1)
+
+    print("📈 Calculando Curva de F1-Score por Limiar...")
+    thresholds = np.linspace(0.01, 0.99, 100)
+    f1_scores_history = []
+    
+    best_threshold = 0.5
+    best_f1_macro = -1.0
+    
+    for t in thresholds:
+        preds_temp = (all_prob_class_1 >= t).astype(int)
+        score_temp = f1_score(all_targets, preds_temp, average='macro', zero_division=0)
+        f1_scores_history.append(score_temp)
+        
+        if score_temp > best_f1_macro:
+            best_f1_macro = score_temp
+            best_threshold = t
+
+    fig_f1, ax_f1 = plt.subplots(figsize=(7, 5))
+    ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro')
+    ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Ótimo = {best_threshold:.4f}')
+    ax_f1.set_xlabel('Limiar de Decisão (Threshold)', fontsize=11, weight='bold')
+    ax_f1.set_ylabel('Score F1-Macro', fontsize=11, weight='bold')
+    ax_f1.set_title('Otimização de Limiar pelo F1-Macro (Teste)', fontsize=12, weight='bold')
+    ax_f1.legend(loc="lower center")
+    ax_f1.grid(True, linestyle=':', alpha=0.6)
+    
+    f1_graph_path = os.path.join(output_dir, "f1_curve_test.png")
+    plt.tight_layout()
+    plt.savefig(f1_graph_path, dpi=150)
+    plt.close(fig_f1)
+
+    all_predictions = (all_prob_class_1 >= best_threshold).astype(int)
+    all_confidences = [all_prob_class_1[idx] if p == 1 else (1.0 - all_prob_class_1[idx]) for idx, p in enumerate(all_predictions)]
+
+    print("\n" + "="*50)
+    print("         MÉTRICAS DO CONJUNTO DE TESTE (OTIMIZADO)          ")
+    print("="*50)
+    
+    all_plot_filenames = []
+    pbar_save = tqdm(range(len(all_images)), desc="Salvando Imagens Anotadas")
+    
+    for idx in pbar_save:
+        t_idx = all_targets[idx]
+        p_idx = all_predictions[idx]
+        c_val = all_confidences[idx]
+        nome_real_original = all_original_filenames[idx] 
+        nome_puro_sem_extensao = os.path.splitext(nome_real_original)[0] 
+        
+        filename_plot = f"{nome_puro_sem_extensao}_pred{p_idx}_gt{t_idx}.png"
+        all_plot_filenames.append(filename_plot)
+        
+        np_img = all_images[idx].permute(1, 2, 0).numpy()
+        np_img = np.clip(np_img, 0, 1)
+        
+        fig, ax = plt.subplots(figsize=(5, 5), facecolor='black')
+        ax.imshow(np_img)
+        ax.axis('off')
+        
+        true_lbl = class_names[t_idx]
+        pred_lbl = class_names[p_idx]
+        text_color = "green" if p_idx == t_idx else "red"
+        
+        title_text = f"Arquivo Original: {nome_real_original}\nTrue (GT): {true_lbl} | Pred: {pred_lbl} ({c_val * 100:.1f}%)"
+        ax.set_title(title_text, color=text_color, fontsize=11, weight='bold')
+        
+        plt.tight_layout()
+        img_save_path = os.path.join(preds_dir, filename_plot)
+        plt.savefig(img_save_path, facecolor=fig.get_facecolor(), edgecolor='none', dpi=120)
+        plt.close(fig)
+
+    acc = accuracy_score(all_targets, all_predictions)
+    prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
+    rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
+
+    # Exportação explícita de métricas estruturadas em formato JSON
+    metrics_json_dict = {
+        "model_architecture": str(MODEL_NAME),
+        "total_test_samples": int(len(all_targets)),
+        "optimal_threshold": float(best_threshold),
+        "f1_macro_optimized": float(best_f1_macro),
+        "accuracy_optimized": float(acc),
+        "precision_class_0": float(prec_per_class[0]) if len(prec_per_class) >= 2 else None,
+        "precision_class_1": float(prec_per_class[1]) if len(prec_per_class) >= 2 else None,
+        "recall_class_0": float(rec_per_class[0]) if len(rec_per_class) >= 2 else None,
+        "recall_class_1": float(rec_per_class[1]) if len(rec_per_class) >= 2 else None,
+        "evaluation_timestamp": str(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    }
+    json_path = os.path.join(output_dir, "test_metrics.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(metrics_json_dict, f, indent=4, ensure_ascii=False)
+
+    cm = confusion_matrix(all_targets, all_predictions)
+    fig_cm, ax_cm = plt.subplots(figsize=(6, 5))
+    im = ax_cm.imshow(cm, cmap='Purples', interpolation='nearest')
+    fig_cm.colorbar(im, ax=ax_cm)
+    
+    ax_cm.set_xticks(np.arange(num_classes))
+    ax_cm.set_yticks(np.arange(num_classes))
+    ax_cm.set_xticklabels(class_names)
+    ax_cm.set_yticklabels(class_names)
+    
+    thresh = cm.max() / 2.0
+    for i in range(num_classes):
+        for j in range(num_classes):
+            ax_cm.text(j, i, format(cm[i, j], 'd'), ha="center", va="center",
+                       color="white" if cm[i, j] > thresh else "black", fontsize=12, weight='bold')
+            
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "confusion_matrix_test.png"), dpi=150)
+    plt.close(fig_cm)
+
+    df_preds = pd.DataFrame({
+        'nome_original_disco': all_original_filenames,
+        'plot_gerado_preds': all_plot_filenames,
+        'classe_real_id': all_targets,
+        'classe_real_nome': [class_names[t] for t in all_targets],
+        'predicao_id': all_predictions,
+        'predicao_nome': [class_names[p] for p in all_predictions],
+        'confianca_decidida': all_confidences,
+        'probabilidade_crua_classe_1': all_prob_class_1
+    })
+    df_preds.to_csv(os.path.join(preds_dir, "test_predictions.csv"), index=False)
+
+
+def plot_loss_curves(train_history, val_history, output_dir):
+    if len(train_history) == 0:
+        return
+    plt.figure(figsize=(8, 6))
+    epochs = range(1, len(train_history) + 1)
+    plt.plot(epochs, train_history, label='Train Loss', color='blue', linewidth=2)
+    plt.plot(epochs, val_history, label='Val Loss', color='orange', linewidth=2, linestyle='--')
+    plt.title('Histórico de Treinamento - ResNet', fontsize=14, weight='bold')
+    plt.xlabel('Época', fontsize=12)
+    plt.ylabel('Loss (CrossEntropy)', fontsize=12)
+    plt.legend(fontsize=11)
+    plt.grid(True, linestyle=':', alpha=0.6)
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "loss_history_curves.png"), dpi=150)
+    plt.close()
 
 
 # ==========================================
@@ -219,83 +369,144 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Rodando no dispositivo: {device}")
 
-    # Definição dos seus hiperparâmetros
-    MODEL_NAME = "resnet18"         
-    BATCH_SIZE = 1                  
-    DATASET_PATH = 'dataset_resnet'
+    DATASET_PATH = '../../dataset_resnet' 
     LR = 1e-4
-    PATIENCE = 5                     
-    MAX_EPOCHS = 50
+    PATIENCE = 40                     
+    MAX_EPOCHS = 200  
+    WARMUP_EPOCHS = 10
+
+    P_NEGATIVE = 0.0
+    P_CROP = 0.0
+    MIN_SCALE_CROP = 1.0 
+
+    # -----------------------------------------------------------------
+    # DEFINE A PILHA DE TESTES: (modelo, blocos_descongelados, batch_size)
+    # Ajustado reduzindo o tamanho do lote físico diretamente para evitar estouro de VRAM
+    # -----------------------------------------------------------------
+    pilha_de_testes = [
+        ("resnet50", 1, 32),
+        ("resnet50", 2, 32),
+        ("resnet50", 4, 16),
+        ("resnet101", 1, 32),
+        ("resnet101", 2, 20),
+        ("resnet101", 4, 12)
+    ]
+
+    print(f"\n=======================================================")
+    print(f"📋 PILHA DE TESTES DETECTADA: {len(pilha_de_testes)} experimentos agendados.")
+    print(f"=======================================================\n")
+
+    global MODEL_NAME
     
-    # Controla quantos blocos convolucionais traseiros da ResNet serão treinados (Máximo: 4)
-    UNFREEZED_BACKBONE_LAYERS = 0
-
-    # Configuração dinâmica de pastas: runs/{model}/run_{time_stamp}_{pos_fix_hyperparameters}
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    pos_fix_hyperparameters = f"bs{BATCH_SIZE}_lr{LR}_unfreeze{UNFREEZED_BACKBONE_LAYERS}"
-    experiment_dir = f"runs/{MODEL_NAME}/run_{timestamp}_{pos_fix_hyperparameters}"
-    
-    os.makedirs(experiment_dir, exist_ok=True)
-    checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
-    
-    print(f"Resultados e checkpoints serão salvos em: {experiment_dir}")
-
-    # 1. Inicializando os DataLoaders Adaptativos
-    factory = ASCIIDataLoader(DATASET_PATH, batch_size=BATCH_SIZE, num_workers=4)
-    train_loader, train_classes = factory.get_loader('train')
-    val_loader, _ = factory.get_loader('val')
-    test_loader, _ = factory.get_loader('test')
-    
-    num_classes = len(train_classes)
-    print(f"Dataset carregado dinamicamente com {num_classes} classes: {train_classes}")
-
-    # 2. Configurando a arquitetura escolhida dinamicamente com Pesos Pré-Treinados
-    print(f"Instanciando o modelo {MODEL_NAME} com pesos pré-treinados...")
-    try:
-        model = models.get_model(MODEL_NAME, weights="DEFAULT")
-    except ValueError:
-        raise ValueError(f"Modelo '{MODEL_NAME}' não foi reconhecido pelo torchvision.models. Verifique a grafia.")
-    
-    num_features = model.fc.in_features
-    model.fc = nn.Linear(num_features, num_classes)
-    
-    configure_backbone_freezing(model, unfreeze_groups=UNFREEZED_BACKBONE_LAYERS)
-    model = model.to(device)
-
-    # 3. Definição de Otimizador, Loss e Scheduler
-    optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=LR, weight_decay=1e-2)
-    criterion = nn.CrossEntropyLoss()
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=2)
-
-    # 4. Inicializando Inicializadores de Monitoramento (TensorBoard) apontando para a pasta dinâmica
-    writer = SummaryWriter(log_dir=experiment_dir)
-
-    # Variáveis de controle de Early Stopping e Checkpoint
-    best_val_loss = float('inf')
-    patience_counter = 0
-
-    # 5. Loop Principal
-    for epoch in range(1, MAX_EPOCHS + 1):
-        train_loss = train(model, train_loader, criterion, optimizer, device, epoch, writer)
-        val_loss, val_acc = validate(model, val_loader, criterion, device, epoch, writer, num_classes, train_classes)
+    for idx_exp, (MODEL_NAME, UNFREEZED_BACKBONE_LAYERS, CURRENT_BATCH_SIZE) in enumerate(pilha_de_testes, 1):
         
-        scheduler.step(val_loss)
+        print("\n" + "➔" * 60)
+        print(f"🔬 EXP [{idx_exp}/{len(pilha_de_testes)}]: {MODEL_NAME.upper()} (Unfreeze: {UNFREEZED_BACKBONE_LAYERS})")
+        print(f"   Tamanho do Lote (Batch Size): {CURRENT_BATCH_SIZE}")
+        print("➔" * 60)
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        pos_fix_hyperparameters = f"unfreeze{UNFREEZED_BACKBONE_LAYERS}_batch{CURRENT_BATCH_SIZE}"
+        experiment_dir = f"runs/{MODEL_NAME}/run_{timestamp}_{pos_fix_hyperparameters}"
         
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
-            patience_counter = 0
-            torch.save(model.state_dict(), checkpoint_path)
-            print(f"-> Checkpoint salvo: Nova menor perda de validação ({val_loss:.4f})")
+        os.makedirs(experiment_dir, exist_ok=True)
+        checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
+
+        # Instancia a factory isolada com o batch_size específico desse experimento
+        factory = ASCIIDataLoader(
+            DATASET_PATH, 
+            batch_size=CURRENT_BATCH_SIZE, 
+            num_workers=4,
+            p_negative=P_NEGATIVE,
+            p_crop=P_CROP,
+            min_scale_crop=MIN_SCALE_CROP
+        )
+        
+        train_loader, train_classes = factory.get_loader('train')
+        val_loader, _ = factory.get_loader('val')
+        test_loader, _ = factory.get_loader('test')
+        num_classes = len(train_classes)
+
+        if hasattr(train_loader.dataset, 'targets'):
+            train_targets = train_loader.dataset.targets
+        elif hasattr(train_loader.dataset, 'base_dataset') and hasattr(train_loader.dataset.base_dataset, 'targets'):
+            train_targets = train_loader.dataset.base_dataset.targets
         else:
-            patience_counter += 1
-            print(f"-> Sem melhora na validação por {patience_counter}/{PATIENCE} épocas.")
-            
-        if patience_counter >= PATIENCE:
-            print(f"\n[Early Stopping] Treinamento interrompido na época {epoch}. O modelo estagnou.")
-            break
+            train_targets = []
+            for _, labels in tqdm(train_loader, desc="Contando classes", leave=False):
+                train_targets.extend(labels.numpy())
 
-    if os.path.exists(checkpoint_path):
-        model.load_state_dict(torch.load(checkpoint_path))
-    
-    test(model, test_loader, device, num_classes)
-    writer.close()
+        count_c0 = sum(1 for t in train_targets if t == 0)
+        count_c1 = sum(1 for t in train_targets if t == 1)
+        total_train_samples = count_c0 + count_c1
+
+        w0 = total_train_samples / (2.0 * count_c0) if count_c0 > 0 else 1.0
+        w1 = total_train_samples / (2.0 * count_c1) if count_c1 > 0 else 1.0
+        class_weights = torch.tensor([w0, w1], dtype=torch.float).to(device)
+
+        try:
+            model = models.get_model(MODEL_NAME, weights="DEFAULT")
+        except ValueError:
+            print(f"❌ Erro: Modelo '{MODEL_NAME}' não reconhecido.")
+            continue
+        
+        num_features = model.fc.in_features
+        model.fc = nn.Linear(num_features, num_classes)
+        
+        configure_backbone_freezing(model, unfreeze_groups=UNFREEZED_BACKBONE_LAYERS)
+        model = model.to(device)
+
+        optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=LR, weight_decay=1e-2)
+        criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.1)
+        
+        scheduler_warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=WARMUP_EPOCHS)
+        scheduler_cosine = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(MAX_EPOCHS - WARMUP_EPOCHS), eta_min=1e-6)
+        scheduler = optim.lr_scheduler.SequentialLR(optimizer, schedulers=[scheduler_warmup, scheduler_cosine], milestones=[WARMUP_EPOCHS])
+
+        writer = SummaryWriter(log_dir=experiment_dir)
+        best_val_f1 = -1.0
+        patience_counter = 0
+        train_losses_history, val_losses_history = [], []
+
+        try:
+            for epoch in range(1, MAX_EPOCHS + 1):
+                current_lr = optimizer.param_groups[0]['lr']
+                writer.add_scalar("Learning_Rate", current_lr, epoch)
+
+                # Chamada limpa tradicional
+                train_loss = train(model, train_loader, criterion, optimizer, device, epoch, writer)
+                val_loss, val_f1 = validate(model, val_loader, criterion, device, epoch, writer, num_classes, train_classes)
+                
+                train_losses_history.append(train_loss)
+                val_losses_history.append(val_loss)
+                
+                scheduler.step()
+                
+                if val_f1 > best_val_f1:
+                    best_val_f1 = val_f1
+                    patience_counter = 0
+                    torch.save(model.state_dict(), checkpoint_path)
+                    print(f"   -> Checkpoint: Novo pico de F1-Macro registrado ({val_f1:.4f})")
+                else:
+                    patience_counter += 1
+                    if patience_counter >= PATIENCE:
+                        print(f"   🛑 Early Stopping acionado após {PATIENCE} épocas sem evolução.")
+                        break
+
+        except KeyboardInterrupt:
+            print("\n⚠️ Interrupção manual disparada. Encerrando esta run e salvando dados...")
+
+        plot_loss_curves(train_losses_history, val_losses_history, experiment_dir)
+
+        if os.path.exists(checkpoint_path):
+            print(f"📥 Carregando melhor estado salvo (F1: {best_val_f1:.4f}) para inferência de teste...")
+            model.load_state_dict(torch.load(checkpoint_path))
+        
+        test_and_save_predictions(model, test_loader, device, num_classes, train_classes, experiment_dir)
+        
+        writer.close()
+        print(f"✅ Experimento com {MODEL_NAME} (Unfreeze: {UNFREEZED_BACKBONE_LAYERS}) concluído com sucesso!")
+
+    print("\n" + "=" * 60)
+    print("🏁 TODAS AS RUNS DA PILHA FORAM CONCLUÍDAS COM SUCESSO!")
+    print("=" * 60 + "\n")

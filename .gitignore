@@ -116,3 +116,5 @@ runs/
 # Weights
 *.pt
 *.pth
+
+inspecao_duplicatas/

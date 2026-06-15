@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+# create_resnet_data.py
 import os
 import random
 import numpy as np
@@ -14,6 +14,7 @@ BASE_OUTPUT_DIR = "../dataset_resnet"  # Pasta onde o dataset da ResNet será ge
 
 coluna_texto = "texto"
 coluna_classe = "classe"
+coluna_id = "id"  # Configuração da coluna de ID original do CSV
 
 
 # ==========================================
@@ -138,7 +139,10 @@ def pipeline_preparacao_resnet(data_path, train_ratio, val_ratio, test_ratio):
 
         split_atual = row["split"]
         classe_atual = str(row[coluna_classe])
-        nome_arquivo = f"img_{idx}.png"
+        
+        # ALTERAÇÃO: Extrai o ID real do CSV e formata com preenchimento de zeros à esquerda (ex: 0010)
+        id_real = int(row[coluna_id])
+        nome_arquivo = f"img_{id_real:04d}.png"
 
         caminho_salvamento = os.path.join(BASE_OUTPUT_DIR, split_atual, classe_atual, nome_arquivo)
         img_resnet.save(caminho_salvamento)

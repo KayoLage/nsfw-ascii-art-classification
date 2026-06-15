@@ -1,13 +1,24 @@
-# create_minibert_data.py
-
+# -*- coding: utf-8 -*-
 import os
+import random
+import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", test_size=0.1, val_size=0.1, seed=42):
+# ==========================================
+# FUNÇÃO DE REPRODUTIBILIDADE
+# ==========================================
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+
+
+# ==========================================
+# FUNÇÃO PARA CRIAR O SPLIT E SALVAR OS TXT
+# ==========================================
+def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", id_column="id", test_size=0.1, val_size=0.1, seed=42):
     print(f"Lendo o arquivo CSV de: {csv_path}...")
     
-    # Carrega o CSV usando pandas
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"O arquivo {csv_path} nao foi encontrado. Verifique o caminho.")
         
@@ -22,14 +33,13 @@ def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", test_size
             break
             
     if label_column is None:
-        # Se nao achar pelos nomes comuns, assume que é a segunda coluna do CSV
-        label_column = [col for col in df.columns if col != text_column][0]
+        label_column = [col for col in df.columns if col != text_column and col != id_column][0]
         
-    print(f"Colunas detectadas -> Texto: '{text_column}' | Classe: '{label_column}'")
+    print(f"Colunas detectadas -> ID: '{id_column}' | Texto: '{text_column}' | Classe: '{label_column}'")
     print(f"Total de instâncias encontradas no CSV: {len(df)}")
 
     # Remove possíveis linhas nulas por segurança
-    df = df.dropna(subset=[text_column, label_column])
+    df = df.dropna(subset=[text_column, label_column, id_column])
     
     # 1. Separa o bloco de Treino (80%) do bloco de Validação + Teste (20%)
     train_df, temp_df = train_test_split(
@@ -39,10 +49,12 @@ def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", test_size
         stratify=df[label_column]  # Garante a mesma proporção de classes 0 e 1 em todos os splits
     )
     
-    # 2. Divide os 20% restantes igualmente entre Validação (10%) e Teste (10%)
+    # 2. Divide os 20% restantes entre Validação e Teste conforme proporções informadas
+    # Calcula a proporção do test_size em relação ao bloco temporário de 20%
+    relative_test_ratio = test_size / (test_size + val_size)
     val_df, test_df = train_test_split(
         temp_df, 
-        test_size=0.5, 
+        test_size=relative_test_ratio, 
         random_state=seed, 
         stratify=temp_df[label_column]
     )
@@ -59,36 +71,45 @@ def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", test_size
 
     print("\nSalvando arquivos .txt no formato de pastas...")
     
-    # Função interna para varrer o dataframe e criar os arquivos físicos no disco
+    # Varre os dataframes e cria os arquivos físicos no disco mantendo a rastreabilidade por ID
     for split_name, split_df in splits.items():
         for idx, row in split_df.iterrows():
             text_data = str(row[text_column])
             label_data = str(int(row[label_column])) # Garante que vire string '0' ou '1'
             
-            # Estrutura: dataset_resnet/{train|val|test}/{0|1}/
+            # Estrutura de pastas compatível: dataset_txt/{train|val|test}/{0|1}/
             target_dir = os.path.join(output_base_dir, split_name, label_data)
             os.makedirs(target_dir, exist_ok=True)
             
-            # Define um nome de arquivo único usando o índice original do CSV
-            file_name = f"ascii_{idx}.txt"
+            # ALTERAÇÃO: Extrai o ID real do CSV e formata com preenchimento de zeros à esquerda (ex: ascii_0010.txt)
+            id_real = int(row[id_column])
+            file_name = f"ascii_{id_real:04d}.txt"
             file_path = os.path.join(target_dir, file_name)
             
-            # Grava a string pura preservando caracteres especiais e quebras de linha
+            # Grava a string pura preservando caracteres especiais e quebras de linha do ASCII Art
             with open(file_path, "w", encoding="utf-8") as f:
                 f.write(text_data)
                 
     print(f"\nSucesso! Os dados foram extraídos e organizados em '{output_base_dir}/'")
 
+
+# ==========================================
+# BLOCO DE EXECUÇÃO
+# ==========================================
 if __name__ == "__main__":
-    # Configurações dos seus caminhos reais
+    # Garante a consistência determinística global antes de fatiar o dataset
+    set_seed(42)
+
     CSV_INPUT = ".././data/dataset_clean.csv"
     OUTPUT_DIRECTORY = "../dataset_txt"
 
+    # Define as proporções exatas (70% treino, 20% validação, 10% teste)
     prepare_ascii_data(
         csv_path=CSV_INPUT,
         output_base_dir=OUTPUT_DIRECTORY,
-        text_column="texto", # Sua coluna de conteúdo
-        test_size=0.1,       # 10% para teste
+        text_column="texto", 
+        id_column="id",       # Passando explicitamente a coluna identificadora
+        test_size=0.1,        # 10% para teste
         val_size=0.2,        # 20% para validação
-        seed=42              # Mesma semente para garantir consistência
+        seed=42              
     )

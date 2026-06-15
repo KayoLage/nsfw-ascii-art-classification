@@ -19,6 +19,7 @@ base_output_dir = "../dataset_yolo"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
+coluna_id = "id"  # Configuração da coluna de ID original do CSV
 
 
 # ==========================================
@@ -49,7 +50,6 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
     ascent, descent = fonte.getmetrics()
     altura_real_linha = ascent + descent
 
-    # Correção aplicada: de 'lines' para 'linhas'
     largura_max_chars = max(len(linha) for linha in linhas) if linhas else 0
     largura_img = largura_max_chars * largura_char
     altura_img = len(linhas) * altura_real_linha
@@ -102,6 +102,9 @@ def pipeline_preparacao_yolo():
     print(f"Total de registros carregados: {len(df)}")
 
     df = df[df[coluna_classe].between(0, 5)].copy()
+    df[coluna_classe] = df[coluna_classe].astype(int)
+
+    # Mapeamento binário de classes
     df[coluna_classe] = df[coluna_classe].apply(lambda x: 1 if x > 1 else x)
 
     train_list, val_list, test_list = [], [], []
@@ -134,7 +137,7 @@ def pipeline_preparacao_yolo():
     print("\nIniciando renderização isotrópica (Letterbox) e distribuição nas pastas...")
     caminhos_imagens = []
 
-    # Integração do tqdm envolvendo o iterador do Pandas DataFrame
+    # Laço com tqdm mapeando as pastas com base no ID original formatado
     for idx, row in tqdm(df_final.iterrows(), total=len(df_final), desc="[YOLO] Renderizando Imagens"):
         img_pure = text_to_img_proporcional(row[coluna_texto], tamanho_fonte=16)
 
@@ -146,7 +149,10 @@ def pipeline_preparacao_yolo():
 
         split_atual = row["split"]
         classe_atual = str(row[coluna_classe])
-        nome_arquivo = f"img_{idx}.png"
+        
+        # ALTERAÇÃO: Extrai o ID real da linha do dataframe e formata com zeros à esquerda
+        id_real = int(row[coluna_id])
+        nome_arquivo = f"img_{id_real:04d}.png"
 
         caminho_salvamento = os.path.join(base_output_dir, split_atual, classe_atual, nome_arquivo)
         img_yolo.save(caminho_salvamento)
