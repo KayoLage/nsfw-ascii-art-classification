@@ -12,10 +12,10 @@ from tqdm import tqdm
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
 URL_FONTE = "http://ftp.riken.jp/GNU/unifont/unifont-15.0.04/unifont-15.0.04.ttf"
-RESOLUCAO_YOLO = 224  # Resolução exigida pelo YOLO-cls
+RESOLUCAO_YOLO = 1024  # Resolução exigida pelo YOLO-cls
 
 data_path = '.././data/dataset_clean.csv'
-base_output_dir = "../dataset_yolo"
+base_output_dir = f"../dataset_yolo_res{RESOLUCAO_YOLO}"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
@@ -100,7 +100,8 @@ def pipeline_preparacao_yolo():
     print("Carregando o dataset original...")
     df = pd.read_csv(data_path)
     print(f"Total de registros carregados: {len(df)}")
-
+    print(f'Fazendo dataset com resolução: {RESOLUCAO_YOLO}x{RESOLUCAO_YOLO}')
+    
     df = df[df[coluna_classe].between(0, 5)].copy()
     df[coluna_classe] = df[coluna_classe].astype(int)
 
@@ -160,7 +161,7 @@ def pipeline_preparacao_yolo():
 
     df_final["caminho_imagem"] = caminhos_imagens
     df_final.to_csv("mapeamento_final_yolo_splits.csv", index=False)
-    print("\n" + "=" * 50 + "\n🚀 Pipeline Executado com Sucesso Científico!\n" + "=" * 50)
+    print("\n" + "=" * 50 + "\n🚀 Pipeline Executado!\n" + "=" * 50)
 
 
 if __name__ == "__main__":

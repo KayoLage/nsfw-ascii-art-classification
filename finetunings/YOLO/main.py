@@ -12,32 +12,43 @@ from evaluate import run_evaluation
 # ==============================================================================
 # HIPERPARAMETROS COMPARTILHADOS E CENTRALIZADOS
 # ==============================================================================
-DATASET_RAIZ = "../../dataset_yolo"
-DATASET_TESTE = os.path.join(DATASET_RAIZ, "test")
 MODELO_BASE   = "../../yolo26x-cls.pt"
 
-EPOCHS = 100
-IMGSZ = 224
-BATCH = 32
+EPOCHS = 200
+WARMUP_EPOCHS = 5
+IMGSZ = 1024 # 1024 ou 224
+BATCH = 16 if IMGSZ == 1024 else 32
 OPTIMIZER = "AdamW"
 LR0 = 5e-4
+LRF = 1e-3
 PATIENCE = 40
+FREEZE = 6
+WEIGHT_DECAY = 5e-2
+MOMENTUM = 0.9
 
 if __name__ == "__main__":
     print("============================================================")
     print("🚀 INICIANDO DISPARO INTEGRADO: TREINO + AVALIAÇÃO DE TESTE")
     print("============================================================")
     
+    DATASET_RAIZ = f"../../dataset_yolo_res{IMGSZ}"
+    DATASET_TESTE = os.path.join(DATASET_RAIZ, "test")
+
     # 1. Roda o treino e captura dinamicamente a pasta criada (ex: /home/.../runs/run_2026...)
     pasta_output_run = run_training(
         dataset_path=DATASET_RAIZ,
         modelo_base=MODELO_BASE,
         epochs=EPOCHS,
+        warmup_epochs=WARMUP_EPOCHS,
         imgsz=IMGSZ,
         batch=BATCH,
+        weight_decay=WEIGHT_DECAY,
+        momentum=MOMENTUM,
         optimizer=OPTIMIZER,
         lr0=LR0,
-        patience=PATIENCE
+        lrf=LRF,
+        patience=PATIENCE,
+        freeze=FREEZE
     )
     
     # 2. Roda a avaliação de teste puxando o 'best.pt' de dentro da pasta capturada acima

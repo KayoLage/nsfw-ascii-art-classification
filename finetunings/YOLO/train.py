@@ -1,4 +1,5 @@
 # train.py
+
 import os
 from pathlib import Path
 from datetime import datetime
@@ -6,11 +7,11 @@ from ultralytics import YOLO
 from custom_yolo import WeightedClassificationTrainer
 
 def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-cls.pt",
-                 epochs=100, imgsz=224, batch=64, optimizer="AdamW", lr0=0.0005, patience=40):
+                 epochs=100, warmup_epochs=3, weight_decay=5e-4, momentum = 0.937 ,imgsz=224, batch=64, optimizer="AdamW", lr0=5e-4, lrf=1e-2 , freeze=None, patience=40):
 
     model_version = Path(modelo_base).stem.split("-cls")[0]
     curr_time_data = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"run_{model_version}_{curr_time_data}_lr{lr0}_{optimizer}_res{imgsz}_ep{epochs}_pat{patience}"
+    run_name = f"run_{curr_time_data}_{model_version}_freeze{freeze}_res{imgsz}_lr{lr0}_{optimizer}_ep{epochs}_pat{patience}"
 
 
     if not os.path.exists(dataset_path):
@@ -24,7 +25,6 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
     model = YOLO(modelo_base)
 
     # 2. Dispara o loop de treinamento
-    # 2. Dispara o loop de treinamento com o feijão com arroz simétrico
     model.train(
         data=dataset_path,
         project=os.path.abspath("runs"),  
@@ -33,12 +33,18 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
         epochs=epochs,
         imgsz=imgsz,
         batch=batch,
+        warmup_epochs=warmup_epochs,
         cos_lr=True,
+        weight_decay=weight_decay,
+        momentum=momentum,
         trainer=WeightedClassificationTrainer,
         workers=8,
         optimizer=optimizer,
         lr0=lr0,
+        lrf=lrf,
         patience=patience,
+        freeze=freeze,
+
         
         # --- CONFIGURAÇÃO DE AUGMENTATIONS SINCRONIZADA ---
         fliplr=0.5,         # Espelhamento Horizontal (Simétrico)
@@ -56,6 +62,10 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
         mixup=0.0,
         auto_augment=None,
     )
+
+
+    for i, (name, _) in enumerate(model.model.named_parameters()):
+        print(f"Índice: {i} | Camada: {name}")
 
     # Captura o caminho físico absoluto onde o YOLO salvou esta run específica
     run_path = str(model.trainer.save_dir)
