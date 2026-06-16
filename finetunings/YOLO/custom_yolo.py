@@ -44,17 +44,31 @@ class CustomClassificationValidator(ClassificationValidator):
         return super().preprocess(batch)
 
     def update_metrics(self, preds, batch):
-        """Captura alvos e predições em cada batch."""
+        """Captura alvos e predições em cada batch e sincroniza a loss de validação."""
+        # 1. Deixa o Ultralytics rodar a lógica nativa (calcula top1, top5 e acumula a loss ERRADA)
         super().update_metrics(preds, batch)
 
-        targets = batch["cls"].cpu().view(-1).numpy()
+        # 2. Corrige a loss acumulada no self.loss
+        if self.trainer is not None:
+            targets = batch["cls"]
+            
+            # Calcula a loss padrão que o super() acabou de somar
+            wrong_loss = F.cross_entropy(preds, targets)
+            
+            # Reutiliza a sua função customizada (com pesos + label smoothing)
+            correct_loss = self.trainer.compute_loss(preds, batch)
+            
+            # Remove a errada e adiciona a correta na métrica oficial do gráfico
+            self.loss = self.loss - wrong_loss + correct_loss
 
+        # 3. Mantém o seu mapeamento original para o F1-Macro
+        targets_np = batch["cls"].cpu().view(-1).numpy()
         if isinstance(preds, torch.Tensor):
             predictions = preds.argmax(dim=1).cpu().numpy()
         else:
             predictions = [int(p.probs.top1) for p in preds]
 
-        self.all_true.extend(targets)
+        self.all_true.extend(targets_np)
         self.all_pred.extend(predictions)
 
     def get_stats(self):

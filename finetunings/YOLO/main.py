@@ -1,11 +1,7 @@
-# main.py
 import os
 import time
 from train import run_training
 
-# ==============================================================================
-# HIPERPARAMETROS FIXOS (COMPARTILHADOS)
-# ==============================================================================
 MODELO_BASE   = "../../yolo26x-cls.pt"
 EPOCHS        = 200
 WARMUP_EPOCHS = 5
@@ -16,10 +12,6 @@ PATIENCE      = 40
 WEIGHT_DECAY  = 5e-2
 MOMENTUM      = 0.9
 
-# ==============================================================================
-# GRADE DE EXPERIMENTOS (DEFINIÇÃO EXPLÍCITA)
-# Ajuste do BATCH cuidadosamente para a sua GPU
-# ==============================================================================
 EXPERIMENTOS = [
     {"imgsz": 224, "freeze": 0, "batch": 32},
     {"imgsz": 224, "freeze": 2, "batch": 32},
@@ -31,7 +23,7 @@ EXPERIMENTOS = [
 
 if __name__ == "__main__":
     print("============================================================")
-    print("🤖 INICIANDO PIPELINE DE EXPERIMENTOS EM LOTE (BATCH RUNNER)")
+    print("🤖 PIPELINE EM LOTE ATIVADO (SÓ F1-MACRO CONTA)")
     print(f"📋 Total de experimentos agendados: {len(EXPERIMENTOS)}")
     print("============================================================")
     
@@ -42,21 +34,18 @@ if __name__ == "__main__":
         freeze = exp["freeze"]
         batch = exp["batch"]
         
-        print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] Rodando: IMGSZ={imgsz} | FREEZE={freeze} | BATCH={batch}")
+        print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] RANGER: IMGSZ={imgsz} | FREEZE={freeze} | BATCH={batch}")
         print("-" * 60)
         
         DATASET_RAIZ = f"../../dataset_yolo_res{imgsz}"
         
-        # Garante que o dataset correspondente existe antes de iniciar
         if not os.path.exists(DATASET_RAIZ):
-            print(f"❌ Erro: Dataset {DATASET_RAIZ} não encontrado. Pulando este experimento.")
+            print(f"❌ Dataset {DATASET_RAIZ} não encontrado. Pulando.")
             continue
             
         t_inicio = time.time()
         
         try:
-            # 🪐 NOTA: O run_training agora já gerencia e executa internamente 
-            # o treino, calibração e teste de AMBAS as estratégias (A e B).
             pasta_output_run = run_training(
                 dataset_path=DATASET_RAIZ,
                 modelo_base=MODELO_BASE,
@@ -84,24 +73,20 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"\n💥 [ERRO]: {e}")
             historico_runs.append({
-                "status": "Erro ❌)",
+                "status": "Erro ❌",
                 "config": f"IMGSZ={imgsz} | FREEZE={freeze}",
                 "path": "N/A",
                 "tempo": "N/A"
             })
-            # Limpa cache do PyTorch para não comprometer a próxima rodada da fila
             import torch
             torch.cuda.empty_cache()
             continue
 
-    # ==============================================================================
-    # RELATÓRIO FINAL DE EXECUÇÃO
-    # ==============================================================================
     print("\n" + "=" * 65)
-    print("🏁 PIPELINE DE EXPERIMENTOS FINALIZADO! RESUMO DAS RODADAS:")
+    print("🏁 RESUMO FINAL DAS RODADAS (FOCO F1-MACRO):")
     print("=" * 65)
     for run in historico_runs:
-        print(f"🔹 {run['config']} -> Status: {run['status']} | Tempo: {run['tempo']}")
+        print(f"🔹 {run['config']} -> {run['status']} | {run['tempo']}")
         if run['path'] != "N/A":
-            print(f"    └── Última run salva em: {run['path']}")
+            print(f"    └── Salvo em: {run['path']}")
     print("=" * 65)
