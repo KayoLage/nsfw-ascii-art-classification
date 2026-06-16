@@ -1,9 +1,11 @@
+# main.py
+
 import os
 import time
 from train import run_training
 
 MODELO_BASE   = "../../yolo26x-cls.pt"
-EPOCHS        = 200
+EPOCHS        = 1
 WARMUP_EPOCHS = 5
 OPTIMIZER     = "AdamW"
 LR0           = 5e-4
@@ -14,11 +16,11 @@ MOMENTUM      = 0.9
 
 EXPERIMENTOS = [
     {"imgsz": 224, "freeze": 0, "batch": 32},
-    {"imgsz": 224, "freeze": 2, "batch": 32},
-    {"imgsz": 224, "freeze": 4, "batch": 32},
-    {"imgsz": 1024, "freeze": 6, "batch": 28},
-    {"imgsz": 1024, "freeze": 2, "batch": 28},
-    {"imgsz": 1024, "freeze": 4, "batch": 28},
+    #{"imgsz": 224, "freeze": 2, "batch": 32},
+    #{"imgsz": 224, "freeze": 4, "batch": 32},
+    #{"imgsz": 1024, "freeze": 6, "batch": 28},
+    #{"imgsz": 1024, "freeze": 2, "batch": 28},
+    #{"imgsz": 1024, "freeze": 4, "batch": 28},
 ]
 
 if __name__ == "__main__":

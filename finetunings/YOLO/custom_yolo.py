@@ -107,7 +107,7 @@ class CustomClassificationValidator(ClassificationValidator):
             f" -> Recall:      {rec:.4f}\n"
         )
 
-        # --- CHECKPOINT PELO MELHOR F1-MACRO ---
+        # --- CHECKPOINT PELO MELHOR F1-MACRO --- #
         if self.trainer is not None:
             if f1_macro > self.best_f1_score:
                 prev = self.best_f1_score
@@ -208,8 +208,8 @@ class WeightedClassificationTrainer(ClassificationTrainer):
         return F.cross_entropy(
             preds,
             targets,
-            weight=self.class_weights,
-            label_smoothing=0.1  # ← ADICIONAR AQUI
+            weight=self.class_weights.to(preds.dtype),  # 🔥 CORREÇÃO: Garante o mesmo dtype (Float ou Half)
+            label_smoothing=0.1
         )
 
     def get_validator(self):
@@ -218,31 +218,45 @@ class WeightedClassificationTrainer(ClassificationTrainer):
         return CustomClassificationValidator(self.test_loader, self.save_dir, self.args)
     
     def plot_results(self):
-        # Mantém o results.png padrão do YOLO
-        super().plot_results()
-        # Gera um plot adicional com as métricas de F1
+        """Sobrescreve a plotagem para garantir que os gráficos sejam gerados sem travar."""
+        # 1. Tenta rodar o plot nativo do YOLO de forma isolada para não derrubar o código
+        try:
+            super().plot_results()
+        except Exception as e:
+            LOGGER.warning(f"⚠️ O plot nativo do YOLO falhou (esperado devido às colunas customizadas): {e}")
+        
+        # 2. Força a execução do nosso plot customizado com métricas F1
         self._plot_f1_metrics()
 
     def _plot_f1_metrics(self):
-        file = self.csv
+        file = self.csv  # Caminho para o results.csv gerado pelo instalador
         if not file.exists():
+            LOGGER.warning(f"⚠️ CSV de resultados não encontrado em: {file}")
             return
 
         try:
             df = pd.read_csv(file)
+            
+            # 🔥 CORREÇÃO CRÍTICA: Remove os espaços em branco que o YOLO injeta no cabeçalho
+            df.columns = df.columns.str.strip()
             epochs = df["epoch"].values
 
             metrics_to_plot = [
                 ("train/loss",              "Train Loss"),
                 ("val/loss",                "Val Loss"),
                 ("metrics/accuracy_top1",   "Val Accuracy Top1"),
-                ("metrics/f1_macro",        "Val F1-Macro ← fitness"),
-                ("metrics/f1_c1",           "Val F1 Classe 1 (NSFW)"),
-                ("metrics/recall_c1",       "Val Recall Classe 1 (NSFW)"),
+                ("metrics/f1_macro",        "Val F1-Macro (Fitness)"),
+                ("metrics/f1_c1",           "Val F1 Classe 1"),
+                ("metrics/recall_c1",       "Val Recall Classe 1"),
             ]
 
-            # Filtra só as colunas que existem no CSV
+            # Filtra apenas as colunas que realmente foram mapeadas com sucesso
             disponíveis = [(col, title) for col, title in metrics_to_plot if col in df.columns]
+            
+            if len(disponíveis) == 0:
+                LOGGER.warning(f"⚠️ Nenhuma coluna compatível achada. Colunas no CSV: {list(df.columns)}")
+                return
+
             n = len(disponíveis)
             cols = 3
             rows = (n + cols - 1) // cols
@@ -253,23 +267,25 @@ class WeightedClassificationTrainer(ClassificationTrainer):
             for ax, (col, title) in zip(axes, disponíveis):
                 vals = df[col].values
                 ax.plot(epochs, vals, marker=".", markersize=3, linewidth=1, label="raw")
-                # Suavização simples (janela de 5)
+                
+                # Aplica linha suavizada se houver histórico suficiente
                 if len(vals) >= 5:
                     smooth = pd.Series(vals).rolling(5, center=True, min_periods=1).mean().values
                     ax.plot(epochs, smooth, linewidth=2, linestyle="--", label="smooth")
+                
                 ax.set_title(title, fontsize=10, fontweight="bold")
                 ax.set_xlabel("Época")
                 ax.legend(fontsize=7)
                 ax.grid(True, linestyle=":", alpha=0.5)
 
-            # Desativa os eixos sobressalentes
+            # Desativa os subplots vazios do grid
             for ax in axes[n:]:
                 ax.set_visible(False)
 
             save_path = self.save_dir / "results_f1_custom.png"
             plt.savefig(save_path, dpi=150, bbox_inches="tight")
             plt.close()
-            LOGGER.info(f"✅ Gráfico F1 customizado salvo em: {save_path}")
+            LOGGER.info(f"🔥 [SUCESSO] Gráfico F1 customizado salvo em: {save_path}")
 
         except Exception as e:
-            LOGGER.warning(f"⚠️ Falha ao gerar gráfico F1: {e}")
+            LOGGER.warning(f"⚠️ Falha fatal ao renderizar o gráfico customizado: {e}")

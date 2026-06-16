@@ -1,3 +1,5 @@
+# train.py
+
 import os
 import random
 from pathlib import Path
@@ -66,14 +68,12 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
     
     del model
     torch.cuda.empty_cache()
-    
-    # Dispara o teste cego definitivo direto no limiar 0.5
+
     dataset_test_path = os.path.join(dataset_path, "test")
     run_evaluation(
         run_path=run_path, 
         dataset_test_path=dataset_test_path, 
         target_threshold=0.5, 
-        strategy_name="F1_Macro_Fixed", 
         imgsz=imgsz
     )
 
