@@ -17,7 +17,7 @@ def set_seed(seed=42):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-cls.pt",
+def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yolov8n-cls.pt",
                  epochs=100, warmup_epochs=3, weight_decay=5e-4, momentum=0.937, 
                  imgsz=224, batch=64, optimizer="AdamW", lr0=5e-4, lrf=1e-2, 
                  freeze=None, patience=40):
