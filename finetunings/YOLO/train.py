@@ -10,7 +10,7 @@ from ultralytics import YOLO
 from custom_yolo import WeightedClassificationTrainer
 
 # =========================================================================
-# 🪐 FUNÇÃO DE REPRODUCIBILIDADE (CORRIGIDO: Agora presente no train.py)
+# 🪐 FUNÇÃO DE REPRODUCIBILIDADE E SEMENTES ESTÁVEIS
 # =========================================================================
 def set_seed(seed=42):
     random.seed(seed)
@@ -19,6 +19,7 @@ def set_seed(seed=42):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
+# Importações lazy para evitar dependências circulares de escopo
 from evaluate import run_evaluation, find_optimal_threshold
 
 def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-cls.pt",
@@ -30,9 +31,10 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
     model_version = Path(modelo_base).stem.split("-cls")[0]
     curr_time_data = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 🪐 Execução sequencial das duas frentes experimentais
+    # 🪐 Execução sequencial das duas frentes experimentais para a tabela do artigo
     STRATEGIES = ["Strategy_A_F1_Fixed", "Strategy_B_Loss_Tuned"]
 
+    run_path = ""
     for strategy in STRATEGIES:
         print("\n" + "="*80)
         print(f"🚀 ATIVANDO EXPERIMENTO YOLO: {strategy.upper()}")
@@ -71,7 +73,12 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
             hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, mosaic=0.0, mixup=0.0, auto_augment=None,
         )
 
+        # 📥 Captura o caminho físico absoluto antes de desallocated o objeto model
         run_path = str(model.trainer.save_dir)
+        
+        # 🧼 REFINAMENTO DE VRAM: Deleta a estrutura de treino imediatamente para liberar memória
+        del model
+        torch.cuda.empty_cache()
         
         # =========================================================================
         # FLUXO CONCEITUAL DE LOGICA DE CORTE CONFORME A ESTRATÉGIA ATIVA
@@ -86,12 +93,11 @@ def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-c
                                                 imgsz=imgsz, 
                                                 run_path=run_path)
 
-        # Dispara o teste cego definitivo
+        # Dispara o teste cego definitivo livre de vazamento de dados
         dataset_test_path = os.path.join(dataset_path, "test")
         run_evaluation(run_path=run_path, dataset_test_path=dataset_test_path, target_threshold=optimal_th, strategy_name=strategy, imgsz=imgsz)
 
-        # Limpeza física de memória da GPU
-        del model
+        # Garante a faxina de VRAM completa antes de passar para a próxima rodada
         torch.cuda.empty_cache()
 
     return run_path

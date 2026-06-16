@@ -8,14 +8,13 @@ from datetime import datetime
 from pathlib import Path
 import numpy as np
 import torch
-import matplotlib.pyplot as sns
+import seaborn as sns  # ✅ Corrigido: Import limpo do Seaborn
 import matplotlib.pyplot as plt
 from PIL import Image, ImageDraw, ImageFont
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, confusion_matrix
 from ultralytics import YOLO
-import tqdm
+from tqdm import tqdm
 
-# Forçar reproducibilidade estrita em cada início de estratégia
 def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -30,18 +29,18 @@ def find_optimal_threshold(model_path, dataset_val_path, imgsz=224, run_path="")
     print("\n🔍 [Estratégia B] Calibrando limiar de decisão no conjunto de VALIDAÇÃO...")
     model = YOLO(model_path)
     
-    image_list_val = [str(p) for p in Path(dataset_val_path).rglob("*.png")]
-    if len(image_list_val) == 0:
-        print(f"⚠️ Aviso: Nenhuma imagem .png encontrada em {dataset_val_path}. Tentando buscar sem filtro de extensão...")
-        image_list_val = [str(p) for p in Path(dataset_val_path).rglob("*") if p.is_file()]
-
-    results = model.predict(source=image_list_val, imgsz=imgsz, conf=0.0, device=0, verbose=False)
+    # 🎯 Solução Padrão Coringa: Força o YOLO a minerar recursivamente as pastas de classes
+    glob_val = os.path.join(dataset_val_path, "**", "*.*")
+    
+    # Execução em streaming nativo mapeando imagem por imagem na GPU
+    results = model.predict(source=str(glob_val), imgsz=imgsz, conf=0.0, device=0, stream=True, verbose=False)
     
     all_targets = []
     all_prob_class_1 = []
     
-    for caminho_original, r in zip(image_list_val, results):
-        classe_real_str = Path(caminho_original).parent.name
+    for r in results:
+        caminho_img = Path(r.path)
+        classe_real_str = caminho_img.parent.name
         try:
             all_targets.append(int(classe_real_str))
             all_prob_class_1.append(float(r.probs.data[1].item()))
@@ -50,6 +49,9 @@ def find_optimal_threshold(model_path, dataset_val_path, imgsz=224, run_path="")
 
     all_targets = np.array(all_targets)
     all_prob_class_1 = np.array(all_prob_class_1)
+    
+    if len(all_targets) == 0:
+        raise ValueError(f"Erro Crítico: Nenhuma imagem encontrada no diretório de validação usando o padrão: {glob_val}")
     
     thresholds = np.linspace(0.01, 0.99, 100)
     f1_scores_history = []
@@ -65,7 +67,6 @@ def find_optimal_threshold(model_path, dataset_val_path, imgsz=224, run_path="")
             best_f1_macro = score_temp
             best_threshold = t
 
-    # Salva o gráfico de otimização da validação
     fig_f1, ax_f1 = plt.subplots(figsize=(7, 5))
     ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro (Val)')
     ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Calibrado = {best_threshold:.4f}')
@@ -80,6 +81,9 @@ def find_optimal_threshold(model_path, dataset_val_path, imgsz=224, run_path="")
     plt.close(fig_f1)
     
     print(f"🎯 Limiar ótimo fixado pela validação: {best_threshold:.4f} (F1-Macro: {best_f1_macro:.4f})")
+    
+    del model
+    torch.cuda.empty_cache()
     return best_threshold
 
 
@@ -98,10 +102,11 @@ def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name,
     print(f"Aplicando Limiar Fixo: {target_threshold:.4f}")
 
     model = YOLO(model_path)
-    image_list = [str(p) for p in Path(dataset_test_path).rglob("*.png")]
-    print(f"Processando {len(image_list)} amostras de teste...")
-
-    results = model.predict(source=image_list, imgsz=imgsz, conf=0.0, device=0, verbose=False)
+    
+    # 🎯 Solução Padrão Coringa: Mapeia recursivamente os splits de teste (pastas 0 e 1)
+    glob_test = os.path.join(dataset_test_path, "**", "*.*")
+    
+    results = model.predict(source=str(glob_test), imgsz=imgsz, conf=0.0, device=0, stream=True, verbose=False)
 
     preds_test_dir = os.path.join(run_path, "preds_test")
     for c in ["0", "1"]:
@@ -109,27 +114,38 @@ def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name,
 
     all_targets = []
     all_prob_class_1 = []
+    amostras_info = []
 
-    for caminho_original, r in zip(image_list, results):
-        classe_real_str = Path(caminho_original).parent.name
+    for r in results:
+        caminho_img = Path(r.path)
+        classe_real_str = caminho_img.parent.name
         try:
-            all_targets.append(int(classe_real_str))
-            all_prob_class_1.append(float(r.probs.data[1].item()))
+            tc = int(classe_real_str)
+            p1 = float(r.probs.data[1].item())
+            all_targets.append(tc)
+            all_prob_class_1.append(p1)
+            amostras_info.append((str(caminho_img), tc, p1))
         except ValueError:
             continue
+
+    if len(all_targets) == 0:
+        raise ValueError(f"Erro Crítico: Nenhuma imagem encontrada no diretório de teste usando o padrão: {glob_test}")
+
+    # Limpeza preventiva de VRAM da GPU antes das operações pesadas de plotagem em disco
+    del model
+    torch.cuda.empty_cache()
 
     all_targets = np.array(all_targets)
     all_prob_class_1 = np.array(all_prob_class_1)
 
-    # Aplica o corte estático decidido previamente
     all_predictions = (all_prob_class_1 >= target_threshold).astype(int)
     all_confidences = [all_prob_class_1[idx] if p == 1 else (1.0 - all_prob_class_1[idx]) for idx, p in enumerate(all_predictions)]
 
-    # Gravação de imagens anotadas
-    for idx, (caminho_original, r) in enumerate(tqdm(zip(image_list, results), total=len(image_list), desc="Anotando Imagens")):
-        true_class = all_targets[idx]
+    # Segunda passagem: Salvando os PNGs anotados em CPU via PIL
+    for idx, (caminho_original, true_class, prob_c1) in enumerate(tqdm(amostras_info, desc="Anotando Imagens de Teste")):
         pred_class = all_predictions[idx]
         conf_value = all_confidences[idx]
+        caminho_img = Path(caminho_original)
         
         img = Image.open(caminho_original).convert("RGB")
         draw = ImageDraw.Draw(img)
@@ -144,17 +160,16 @@ def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name,
         draw.rectangle(padded_bbox, fill="black")
         draw.text((6, 6), texto_confianca, font=font, fill="yellow")
         
-        novo_nome_arquivo = f"{Path(caminho_original).stem}_pred{pred_class}_gt{true_class}.png"
+        novo_nome_arquivo = f"{caminho_img.stem}_pred{pred_class}_gt{true_class}.png"
         img.save(os.path.join(preds_test_dir, str(pred_class), novo_nome_arquivo))
 
-    # Cálculos estatísticos
+    # Métricas finais para as tabelas comparativas
     accuracy = accuracy_score(all_targets, all_predictions)
     f1_macro = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
     prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
     rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
     cm = confusion_matrix(all_targets, all_predictions)
 
-    # Exportação em JSON estruturado
     metrics_json_dict = {
         "strategy_name": str(strategy_name),
         "total_test_samples": int(len(all_targets)),
@@ -169,7 +184,6 @@ def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name,
     with open(os.path.join(run_path, "test_metrics.json"), "w", encoding="utf-8") as f:
         json.dump(metrics_json_dict, f, indent=4)
 
-    # Salva relatório em TXT plano tradicional
     with open(os.path.join(run_path, "metricas_teste.txt"), "w", encoding="utf-8") as f:
         f.write(f"==================================================\n")
         f.write(f"    MÉTRICAS DE TESTE - ESTRATÉGIA: {strategy_name}\n")
@@ -180,14 +194,16 @@ def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name,
         f.write(f"Precision Classe 0:       {prec_per_class[0]:.4f} | Classe 1: {prec_per_class[1]:.4f}\n")
         f.write(f"Recall    Classe 0:       {rec_per_class[0]:.4f} | Classe 1: {rec_per_class[1]:.4f}\n")
 
-    # Matriz de Confusão Heatmap
-    plt.figure(figsize=(6, 5))
-    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=["Pred 0", "Pred 1"], yticklabels=["Real 0", "Real 1"], cbar=False, annot_kws={"size": 14, "weight": "bold"})
-    plt.title(f"Matriz de Confusão - {strategy_name}\n(Threshold: {target_threshold:.2f})", fontsize=10, pad=15, weight='bold')
+    fig_cm, ax_cm = plt.subplots(figsize=(6, 5))
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=["Pred 0", "Pred 1"], yticklabels=["Real 0", "Real 1"], cbar=False, annot_kws={"size": 14, "weight": "bold"}, ax=ax_cm)
+    ax_cm.set_title(f"Matriz de Confusão - {strategy_name}\n(Threshold: {target_threshold:.2f})", fontsize=10, pad=15, weight='bold')
+    ax_cm.set_xlabel('Predito (Predicted)', fontsize=11)
+    ax_cm.set_ylabel('Verdadeiro (Ground Truth)', fontsize=11)
+
+    plt.tight_layout()
     plt.savefig(os.path.join(run_path, "matriz_confusao_teste.png"), dpi=300, bbox_inches="tight")
     plt.close()
 
-# Suporte standalone para execução manual passando uma pasta de experimentos antiga
 if __name__ == "__main__":
     RUN_PATH = "runs/run_20260615_103931_yolo26x_freeze0_res224_lr0.0005_AdamW_ep200_pat40"
-    run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo_res224/test")
+    run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo_res224/test", target_threshold=0.5, strategy_name="Standalone_Manual")
