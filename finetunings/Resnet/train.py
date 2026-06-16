@@ -1,7 +1,8 @@
-# train.py
 import os
+from math import ceil
 import random
 import json
+import time
 from datetime import datetime
 import numpy as np
 import torch
@@ -20,7 +21,7 @@ from torch.amp import autocast
 # Importando o loader customizado adaptável
 from data_loader import ASCIIDataLoader
 
-# Forçar reproducibilidade
+# Forçar reproducibilidade estrita em ambas as frentes
 def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -42,16 +43,14 @@ def configure_backbone_freezing(model, unfreeze_groups):
             param.requires_grad = True
             
     for param in model.fc.parameters():
+        print(f"🔧 Descongelando camada classificadora linear (fc).")
         param.requires_grad = True
 
 
 # ==========================================
-# PIPELINE DE TREINO, VALIDAÇÃO E TESTE
+# PIPELINE DE TREINO E VALIDAÇÃO BASE
 # ==========================================
 def train(model, loader, criterion, optimizer, device, epoch, writer):
-    """
-    Função de treino pura e tradicional. Atualiza os pesos a cada lote físico.
-    """
     model.train()
     running_loss = 0.0
     total_samples = 0
@@ -64,7 +63,6 @@ def train(model, loader, criterion, optimizer, device, epoch, writer):
         
         optimizer.zero_grad()
         
-        # Autocast gerenciando as operações pesadas em BF16
         with autocast(device_type='cuda', dtype=torch.bfloat16):
             outputs = model(images)
             loss = criterion(outputs, labels)
@@ -84,11 +82,10 @@ def train(model, loader, criterion, optimizer, device, epoch, writer):
     return epoch_loss
 
 
-def validate(model, loader, criterion, device, epoch, writer, num_classes, class_names):
+def validate(model, loader, criterion, device, epoch, writer, num_classes, class_names, strategy_name):
     model.eval()
     running_loss = 0.0
     total_samples = 0
-    
     all_targets = []
     all_predictions = []
     
@@ -128,14 +125,13 @@ def validate(model, loader, criterion, device, epoch, writer, num_classes, class
                     viz_class_1['confs'].append(confidences[i].item())
             
     val_loss = running_loss / total_samples
-    
     acc = accuracy_score(all_targets, all_predictions)
     f1_macro = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
     
     prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
     rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
 
-    print(f"[Validação] Loss: {val_loss:.4f} | Acc: {acc*100:.2f}% | F1-Macro: {f1_macro:.4f}")
+    print(f"[{strategy_name} - Val] Loss: {val_loss:.4f} | Acc (th=0.5): {acc*100:.2f}% | F1-Macro (th=0.5): {f1_macro:.4f}")
     
     writer.add_scalar("Loss/Validation", val_loss, epoch)
     writer.add_scalar("Metrics/Accuracy", acc, epoch)
@@ -175,7 +171,63 @@ def validate(model, loader, criterion, device, epoch, writer, num_classes, class
     return val_loss, f1_macro
 
 
-def test_and_save_predictions(model, loader, device, num_classes, class_names, output_dir):
+# =========================================================================
+# 🔍 BUSCA DO LIMIAR IDEAL NA VALIDAÇÃO (EXCLUSIVO DA ESTRATÉGIA B)
+# =========================================================================
+def find_optimal_threshold(model, loader, device, output_dir):
+    print("\n🔍 [Estratégia B] Buscando o limiar de decisão ideal no conjunto de VALIDAÇÃO...")
+    model.eval()
+    all_targets = []
+    all_class_1_probs = []
+    
+    with torch.no_grad():
+        for images, labels in loader:
+            images = images.to(device)
+            with autocast(device_type='cuda', dtype=torch.bfloat16):
+                outputs = model(images)
+                probabilities = torch.softmax(outputs, dim=1)
+            
+            all_targets.extend(labels.numpy())
+            all_class_1_probs.extend(probabilities[:, 1].cpu().numpy())
+            
+    all_targets = np.array(all_targets)
+    all_class_1_probs = np.array(all_class_1_probs)
+    
+    thresholds = np.linspace(0.01, 0.99, 100)
+    f1_scores_history = []
+    best_threshold = 0.5
+    best_f1_macro = -1.0
+    
+    for t in thresholds:
+        preds_temp = (all_class_1_probs >= t).astype(int)
+        score_temp = f1_score(all_targets, preds_temp, average='macro', zero_division=0)
+        f1_scores_history.append(score_temp)
+        
+        if score_temp > best_f1_macro:
+            best_f1_macro = score_temp
+            best_threshold = t
+
+    fig_f1, ax_f1 = plt.subplots(figsize=(7, 5))
+    ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro (Val)')
+    ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Calibrado = {best_threshold:.4f}')
+    ax_f1.set_xlabel('Limiar de Decisão (Threshold)', fontsize=11, weight='bold')
+    ax_f1.set_ylabel('Score F1-Macro', fontsize=11, weight='bold')
+    ax_f1.set_title('Calibração de Limiar no Conjunto de Validação', fontsize=12, weight='bold')
+    ax_f1.legend(loc="lower center")
+    ax_f1.grid(True, linestyle=':', alpha=0.6)
+    
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, "f1_curve_validation.png"), dpi=150)
+    plt.close(fig_f1)
+    
+    print(f"🎯 Limiar calibrado com sucesso na Validação: {best_threshold:.4f} (F1-Macro: {best_f1_macro:.4f})")
+    return best_threshold
+
+
+# =========================================================================
+# AVALIAÇÃO CEGA NO TESTE COM RELATÓRIO JSON UNIFORME
+# =========================================================================
+def test_and_save_predictions(model, loader, device, num_classes, class_names, output_dir, target_threshold):
     model.eval()
     
     orig_num_workers = loader.num_workers
@@ -192,7 +244,7 @@ def test_and_save_predictions(model, loader, device, num_classes, class_names, o
     indices_sequenciais_sampler = [idx for lote in loader.batch_sampler.batches for idx in lote]
     
     print("\n" + "="*50)
-    print("⏳ Coletando Probabilidades Contínuas no Teste...")
+    print(f"⏳ Executando Inferência no Teste com Limiar Fixo: {target_threshold:.4f}...")
     print("="*50)
     
     idx_global = 0
@@ -217,47 +269,12 @@ def test_and_save_predictions(model, loader, device, num_classes, class_names, o
                 idx_global += 1
 
     loader.num_workers = orig_num_workers
-
     all_targets = np.array(all_targets)
     all_prob_class_1 = np.array(all_prob_class_1)
 
-    print("📈 Calculando Curva de F1-Score por Limiar...")
-    thresholds = np.linspace(0.01, 0.99, 100)
-    f1_scores_history = []
-    
-    best_threshold = 0.5
-    best_f1_macro = -1.0
-    
-    for t in thresholds:
-        preds_temp = (all_prob_class_1 >= t).astype(int)
-        score_temp = f1_score(all_targets, preds_temp, average='macro', zero_division=0)
-        f1_scores_history.append(score_temp)
-        
-        if score_temp > best_f1_macro:
-            best_f1_macro = score_temp
-            best_threshold = t
-
-    fig_f1, ax_f1 = plt.subplots(figsize=(7, 5))
-    ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro')
-    ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Ótimo = {best_threshold:.4f}')
-    ax_f1.set_xlabel('Limiar de Decisão (Threshold)', fontsize=11, weight='bold')
-    ax_f1.set_ylabel('Score F1-Macro', fontsize=11, weight='bold')
-    ax_f1.set_title('Otimização de Limiar pelo F1-Macro (Teste)', fontsize=12, weight='bold')
-    ax_f1.legend(loc="lower center")
-    ax_f1.grid(True, linestyle=':', alpha=0.6)
-    
-    f1_graph_path = os.path.join(output_dir, "f1_curve_test.png")
-    plt.tight_layout()
-    plt.savefig(f1_graph_path, dpi=150)
-    plt.close(fig_f1)
-
-    all_predictions = (all_prob_class_1 >= best_threshold).astype(int)
+    all_predictions = (all_prob_class_1 >= target_threshold).astype(int)
     all_confidences = [all_prob_class_1[idx] if p == 1 else (1.0 - all_prob_class_1[idx]) for idx, p in enumerate(all_predictions)]
 
-    print("\n" + "="*50)
-    print("         MÉTRICAS DO CONJUNTO DE TESTE (OTIMIZADO)          ")
-    print("="*50)
-    
     all_plot_filenames = []
     pbar_save = tqdm(range(len(all_images)), desc="Salvando Imagens Anotadas")
     
@@ -291,15 +308,15 @@ def test_and_save_predictions(model, loader, device, num_classes, class_names, o
         plt.close(fig)
 
     acc = accuracy_score(all_targets, all_predictions)
+    f1_macro_test = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
     prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
     rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
 
-    # Exportação explícita de métricas estruturadas em formato JSON
     metrics_json_dict = {
         "model_architecture": str(MODEL_NAME),
         "total_test_samples": int(len(all_targets)),
-        "optimal_threshold": float(best_threshold),
-        "f1_macro_optimized": float(best_f1_macro),
+        "optimal_threshold": float(target_threshold),
+        "f1_macro_optimized": float(f1_macro_test),
         "accuracy_optimized": float(acc),
         "precision_class_0": float(prec_per_class[0]) if len(prec_per_class) >= 2 else None,
         "precision_class_1": float(prec_per_class[1]) if len(prec_per_class) >= 2 else None,
@@ -344,17 +361,17 @@ def test_and_save_predictions(model, loader, device, num_classes, class_names, o
     df_preds.to_csv(os.path.join(preds_dir, "test_predictions.csv"), index=False)
 
 
-def plot_loss_curves(train_history, val_history, output_dir):
+def plot_loss_curves(train_history, val_history, output_dir, strategy_title):
     if len(train_history) == 0:
         return
     plt.figure(figsize=(8, 6))
     epochs = range(1, len(train_history) + 1)
     plt.plot(epochs, train_history, label='Train Loss', color='blue', linewidth=2)
     plt.plot(epochs, val_history, label='Val Loss', color='orange', linewidth=2, linestyle='--')
-    plt.title('Histórico de Treinamento - ResNet', fontsize=14, weight='bold')
-    plt.xlabel('Época', fontsize=12)
-    plt.ylabel('Loss (CrossEntropy)', fontsize=12)
-    plt.legend(fontsize=11)
+    plt.title(f'Histórico de Perda ({strategy_title})', fontsize=12, weight='bold')
+    plt.xlabel('Época', fontsize=11)
+    plt.ylabel('Loss (CrossEntropy)', fontsize=11)
+    plt.legend(fontsize=10)
     plt.grid(True, linestyle=':', alpha=0.6)
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "loss_history_curves.png"), dpi=150)
@@ -362,10 +379,9 @@ def plot_loss_curves(train_history, val_history, output_dir):
 
 
 # ==========================================
-# CONFIGURAÇÃO DE DIRETÓRIOS E HIPERPARÂMETROS
+# ORQUESTRAÇÃO DO EXPERIMENTO GLOBAL
 # ==========================================
 if __name__ == "__main__":
-    set_seed(42)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Rodando no dispositivo: {device}")
 
@@ -373,55 +389,30 @@ if __name__ == "__main__":
     LR = 1e-4
     PATIENCE = 40                     
     MAX_EPOCHS = 200  
-    WARMUP_EPOCHS = 10
+    WARMUP_EPOCHS = 5
 
     P_NEGATIVE = 0.0
     P_CROP = 0.0
     MIN_SCALE_CROP = 1.0 
 
-    # -----------------------------------------------------------------
-    # DEFINE A PILHA DE TESTES: (modelo, blocos_descongelados, batch_size)
-    # Ajustado reduzindo o tamanho do lote físico diretamente para evitar estouro de VRAM
-    # -----------------------------------------------------------------
     pilha_de_testes = [
         ("resnet50", 1, 32),
         ("resnet50", 2, 32),
-        ("resnet50", 4, 16),
-        ("resnet101", 1, 32),
-        ("resnet101", 2, 20),
-        ("resnet101", 4, 12)
+        ("resnet50", 3, 32),
     ]
 
     print(f"\n=======================================================")
-    print(f"📋 PILHA DE TESTES DETECTADA: {len(pilha_de_testes)} experimentos agendados.")
+    print(f"📋 PILHA DE TESTES DETECTADA: {len(pilha_de_testes)} arquiteturas agendadas.")
     print(f"=======================================================\n")
 
     global MODEL_NAME
     
     for idx_exp, (MODEL_NAME, UNFREEZED_BACKBONE_LAYERS, CURRENT_BATCH_SIZE) in enumerate(pilha_de_testes, 1):
         
-        print("\n" + "➔" * 60)
-        print(f"🔬 EXP [{idx_exp}/{len(pilha_de_testes)}]: {MODEL_NAME.upper()} (Unfreeze: {UNFREEZED_BACKBONE_LAYERS})")
-        print(f"   Tamanho do Lote (Batch Size): {CURRENT_BATCH_SIZE}")
-        print("➔" * 60)
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        pos_fix_hyperparameters = f"unfreeze{UNFREEZED_BACKBONE_LAYERS}_batch{CURRENT_BATCH_SIZE}"
-        experiment_dir = f"runs/{MODEL_NAME}/run_{timestamp}_{pos_fix_hyperparameters}"
-        
-        os.makedirs(experiment_dir, exist_ok=True)
-        checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
-
-        # Instancia a factory isolada com o batch_size específico desse experimento
         factory = ASCIIDataLoader(
-            DATASET_PATH, 
-            batch_size=CURRENT_BATCH_SIZE, 
-            num_workers=4,
-            p_negative=P_NEGATIVE,
-            p_crop=P_CROP,
-            min_scale_crop=MIN_SCALE_CROP
+            DATASET_PATH, batch_size=CURRENT_BATCH_SIZE, num_workers=4,
+            p_negative=P_NEGATIVE, p_crop=P_CROP, min_scale_crop=MIN_SCALE_CROP
         )
-        
         train_loader, train_classes = factory.get_loader('train')
         val_loader, _ = factory.get_loader('val')
         test_loader, _ = factory.get_loader('test')
@@ -439,74 +430,123 @@ if __name__ == "__main__":
         count_c0 = sum(1 for t in train_targets if t == 0)
         count_c1 = sum(1 for t in train_targets if t == 1)
         total_train_samples = count_c0 + count_c1
-
         w0 = total_train_samples / (2.0 * count_c0) if count_c0 > 0 else 1.0
         w1 = total_train_samples / (2.0 * count_c1) if count_c1 > 0 else 1.0
         class_weights = torch.tensor([w0, w1], dtype=torch.float).to(device)
 
-        try:
-            model = models.get_model(MODEL_NAME, weights="DEFAULT")
-        except ValueError:
-            print(f"❌ Erro: Modelo '{MODEL_NAME}' não reconhecido.")
-            continue
-        
-        num_features = model.fc.in_features
-        model.fc = nn.Linear(num_features, num_classes)
-        
-        configure_backbone_freezing(model, unfreeze_groups=UNFREEZED_BACKBONE_LAYERS)
-        model = model.to(device)
+        EXPERIMENT_STRATEGIES = ["Strategy_A_F1_Fixed", "Strategy_B_Loss_Tuned"]
 
-        optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=LR, weight_decay=1e-2)
-        criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.1)
-        
-        scheduler_warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=WARMUP_EPOCHS)
-        scheduler_cosine = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=(MAX_EPOCHS - WARMUP_EPOCHS), eta_min=1e-6)
-        scheduler = optim.lr_scheduler.SequentialLR(optimizer, schedulers=[scheduler_warmup, scheduler_cosine], milestones=[WARMUP_EPOCHS])
+        for strategy in EXPERIMENT_STRATEGIES:
+            print("\n" + "➔" * 70)
+            print(f"🔬 EXP [{idx_exp}/{len(pilha_de_testes)}] | MODELO: {MODEL_NAME.upper()}")
+            print(f"   ESTRATÉGIA ATIVA: {strategy.upper()} | Batch: {CURRENT_BATCH_SIZE}")
+            print("➔" * 70)
 
-        writer = SummaryWriter(log_dir=experiment_dir)
-        best_val_f1 = -1.0
-        patience_counter = 0
-        train_losses_history, val_losses_history = [], []
+            set_seed(42)
 
-        try:
-            for epoch in range(1, MAX_EPOCHS + 1):
-                current_lr = optimizer.param_groups[0]['lr']
-                writer.add_scalar("Learning_Rate", current_lr, epoch)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            pos_fix = f"unfreeze{UNFREEZED_BACKBONE_LAYERS}_batch{CURRENT_BATCH_SIZE}"
+            experiment_dir = f"runs/{MODEL_NAME}/run_{timestamp}_{strategy}_{pos_fix}"
+            os.makedirs(experiment_dir, exist_ok=True)
+            checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
 
-                # Chamada limpa tradicional
-                train_loss = train(model, train_loader, criterion, optimizer, device, epoch, writer)
-                val_loss, val_f1 = validate(model, val_loader, criterion, device, epoch, writer, num_classes, train_classes)
-                
-                train_losses_history.append(train_loss)
-                val_losses_history.append(val_loss)
-                
-                scheduler.step()
-                
-                if val_f1 > best_val_f1:
-                    best_val_f1 = val_f1
-                    patience_counter = 0
-                    torch.save(model.state_dict(), checkpoint_path)
-                    print(f"   -> Checkpoint: Novo pico de F1-Macro registrado ({val_f1:.4f})")
-                else:
-                    patience_counter += 1
-                    if patience_counter >= PATIENCE:
-                        print(f"   🛑 Early Stopping acionado após {PATIENCE} épocas sem evolução.")
-                        break
+            try:
+                model = models.get_model(MODEL_NAME, weights="DEFAULT")
+            except ValueError:
+                print(f"❌ Erro: Modelo '{MODEL_NAME}' não reconhecido.")
+                continue
+            
+            num_features = model.fc.in_features
+            model.fc = nn.Linear(num_features, num_classes)
+            configure_backbone_freezing(model, unfreeze_groups=UNFREEZED_BACKBONE_LAYERS)
+            model = model.to(device)
 
-        except KeyboardInterrupt:
-            print("\n⚠️ Interrupção manual disparada. Encerrando esta run e salvando dados...")
+            optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=LR, weight_decay=1e-2)
+            criterion = nn.CrossEntropyLoss(weight=class_weights)
+            
+            # 🪐 1. Instancia o Agendador de Warmup Linear para as 5 primeiras épocas
+            warmup_scheduler = optim.lr_scheduler.LinearLR(
+                optimizer, start_factor=0.01, end_factor=1.0, total_iters=WARMUP_EPOCHS
+            )
+            
+            # 🪐 2. Instancia o Agendador Plateau principal para a sequência do treino
+            if strategy == "Strategy_A_F1_Fixed":
+                plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=ceil(PATIENCE/2))
+            else:
+                plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=ceil(PATIENCE/2))
 
-        plot_loss_curves(train_losses_history, val_losses_history, experiment_dir)
+            writer = SummaryWriter(log_dir=experiment_dir)
+            
+            patience_counter = 0
+            best_monitor_value = -1.0 if strategy == "Strategy_A_F1_Fixed" else float('inf')
+            train_losses_history, val_losses_history = [], []
 
-        if os.path.exists(checkpoint_path):
-            print(f"📥 Carregando melhor estado salvo (F1: {best_val_f1:.4f}) para inferência de teste...")
-            model.load_state_dict(torch.load(checkpoint_path))
-        
-        test_and_save_predictions(model, test_loader, device, num_classes, train_classes, experiment_dir)
-        
-        writer.close()
-        print(f"✅ Experimento com {MODEL_NAME} (Unfreeze: {UNFREEZED_BACKBONE_LAYERS}) concluído com sucesso!")
+            try:
+                for epoch in range(1, MAX_EPOCHS + 1):
+                    current_lr = optimizer.param_groups[0]['lr']
+                    writer.add_scalar("Learning_Rate", current_lr, epoch)
+
+                    train_loss = train(model, train_loader, criterion, optimizer, device, epoch, writer)
+                    val_loss, val_f1 = validate(model, val_loader, criterion, device, epoch, writer, num_classes, train_classes, strategy)
+                    
+                    train_losses_history.append(train_loss)
+                    val_losses_history.append(val_loss)
+                    
+                    # =============================================================
+                    # 🪐 GERENCIAMENTO SELETIVO DE SCHEDULERS (WARMUP VS PLATEAU)
+                    # =============================================================
+                    if epoch <= WARMUP_EPOCHS:
+                        warmup_scheduler.step()
+                        print(f"   -> [Warmup] Executando aquecimento linear da taxa de aprendizado ({epoch}/{WARMUP_EPOCHS})")
+                    else:
+                        if strategy == "Strategy_A_F1_Fixed":
+                            plateau_scheduler.step(val_f1)
+                        else:
+                            plateau_scheduler.step(val_loss)
+                    # =============================================================
+                    
+                    if strategy == "Strategy_A_F1_Fixed":
+                        if val_f1 > best_monitor_value:
+                            best_monitor_value = val_f1
+                            patience_counter = 0
+                            torch.save(model.state_dict(), checkpoint_path)
+                            print(f"   -> [Estratégia A] Novo pico de F1-Macro registrado ({val_f1:.4f})")
+                        else:
+                            patience_counter += 1
+                            if patience_counter >= PATIENCE:
+                                print(f"   🛑 Early Stopping: {strategy} encerrada por paciência de F1.")
+                                break
+                    else:
+                        if val_loss < best_monitor_value:
+                            best_monitor_value = val_loss
+                            patience_counter = 0
+                            torch.save(model.state_dict(), checkpoint_path)
+                            print(f"   -> [Estratégia B] Nova menor perda registrada ({val_loss:.4f})")
+                        else:
+                            patience_counter += 1
+                            if patience_counter >= PATIENCE:
+                                print(f"   🛑 Early Stopping: {strategy} encerrada por paciência de Loss.")
+                                break
+
+            except KeyboardInterrupt:
+                print(f"\n⚠️ Interrupção manual detectada na {strategy}. Avançando para os artefatos...")
+
+            plot_loss_curves(train_losses_history, val_losses_history, experiment_dir, strategy)
+
+            if os.path.exists(checkpoint_path):
+                model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+            
+            if strategy == "Strategy_A_F1_Fixed":
+                optimal_th = 0.5  
+            else:
+                optimal_th = find_optimal_threshold(model, val_loader, device, experiment_dir) 
+            
+            test_and_save_predictions(model, test_loader, device, num_classes, train_classes, experiment_dir, target_threshold=optimal_th)
+            writer.close()
+            
+            del model, optimizer, warmup_scheduler, plateau_scheduler, criterion
+            torch.cuda.empty_cache()
 
     print("\n" + "=" * 60)
-    print("🏁 TODAS AS RUNS DA PILHA FORAM CONCLUÍDAS COM SUCESSO!")
+    print("🏁 TODAS AS RUNS E ESTRATÉGIAS DA PILHA FORAM CONCLUÍDAS COM RIGOR CIENTÍFICO!")
     print("=" * 60 + "\n")

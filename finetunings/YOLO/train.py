@@ -1,82 +1,100 @@
 # train.py
 
 import os
+import random
 from pathlib import Path
 from datetime import datetime
+import numpy as np
+import torch
 from ultralytics import YOLO
 from custom_yolo import WeightedClassificationTrainer
 
+# =========================================================================
+# 🪐 FUNÇÃO DE REPRODUCIBILIDADE (CORRIGIDO: Agora presente no train.py)
+# =========================================================================
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+from evaluate import run_evaluation, find_optimal_threshold
+
 def run_training(dataset_path="../../dataset_yolo", modelo_base="../../yolov8n-cls.pt",
-                 epochs=100, warmup_epochs=3, weight_decay=5e-4, momentum = 0.937 ,imgsz=224, batch=64, optimizer="AdamW", lr0=5e-4, lrf=1e-2 , freeze=None, patience=40):
-
-    model_version = Path(modelo_base).stem.split("-cls")[0]
-    curr_time_data = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"run_{curr_time_data}_{model_version}_freeze{freeze}_res{imgsz}_lr{lr0}_{optimizer}_ep{epochs}_pat{patience}"
-
+                 epochs=100, warmup_epochs=3, weight_decay=5e-4, momentum=0.937, imgsz=224, batch=64, optimizer="AdamW", lr0=5e-4, lrf=1e-2, freeze=None, patience=40):
 
     if not os.path.exists(dataset_path):
         raise FileNotFoundError(f"Erro: A pasta '{dataset_path}' não foi encontrada.")
 
-    print(f"--- Inicializando Treinamento com YOLO Classificação ---")
-    print(f"Arquitetura: {modelo_base}")
-    print(f"Identificador da Rodada: {run_name}\n")
+    model_version = Path(modelo_base).stem.split("-cls")[0]
+    curr_time_data = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 1. Carrega o modelo pré-treinado
-    model = YOLO(modelo_base)
+    # 🪐 Execução sequencial das duas frentes experimentais
+    STRATEGIES = ["Strategy_A_F1_Fixed", "Strategy_B_Loss_Tuned"]
 
-    # 2. Dispara o loop de treinamento
-    model.train(
-        data=dataset_path,
-        project=os.path.abspath("runs"),  
-        name=run_name,
-        device=0,
-        epochs=epochs,
-        imgsz=imgsz,
-        batch=batch,
-        warmup_epochs=warmup_epochs,
-        cos_lr=True,
-        weight_decay=weight_decay,
-        momentum=momentum,
-        trainer=WeightedClassificationTrainer,
-        workers=8,
-        optimizer=optimizer,
-        lr0=lr0,
-        lrf=lrf,
-        patience=patience,
-        freeze=freeze,
+    for strategy in STRATEGIES:
+        print("\n" + "="*80)
+        print(f"🚀 ATIVANDO EXPERIMENTO YOLO: {strategy.upper()}")
+        print("="*80 + "\n")
 
+        # Reseta sementes aleatórias para garantir igualdade matemática na inicialização
+        set_seed(42)
+
+        run_name = f"run_{curr_time_data}_{strategy}_{model_version}_freeze{freeze}_res{imgsz}"
+
+        model = YOLO(modelo_base)
         
-        # --- CONFIGURAÇÃO DE AUGMENTATIONS SINCRONIZADA ---
-        fliplr=0.5,         # Espelhamento Horizontal (Simétrico)
-        flipud=0.5,         # Espelhamento Vertical (Simétrico)
-        translate=0.05,     # Translação pura de até 5% (Sem deformação)
-        degrees=0.0,        # Bloqueado para evitar interpolação destrutiva
-        scale=0.00,
-        erasing=0.0,        # Desativado em conformidade com o pipeline principal
+        # Dispara o ciclo de treinamento nativo do YOLO
+        model.train(
+            data=dataset_path,
+            project=os.path.abspath("runs"),  
+            name=run_name,
+            device=0,
+            epochs=epochs,
+            imgsz=imgsz,
+            batch=batch,
+            warmup_epochs=warmup_epochs,
+            cos_lr=True,
+            weight_decay=weight_decay,
+            momentum=momentum,
+            trainer=WeightedClassificationTrainer, # Sem label smoothing injetado internamente
+            workers=8,
+            optimizer=optimizer,
+            lr0=lr0,
+            lrf=lrf,
+            patience=patience,
+            freeze=freeze,
+            
+            # Augmentations bloqueadas e simétricas conformadas
+            fliplr=0.5, flipud=0.5, translate=0.05, degrees=0.0, scale=0.0, erasing=0.0,
+            hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, mosaic=0.0, mixup=0.0, auto_augment=None,
+        )
+
+        run_path = str(model.trainer.save_dir)
         
-        # --- BLOQUEIO DOS FILTROS DE COR E PRODUÇÃO ---
-        hsv_h=0.0,
-        hsv_s=0.0,
-        hsv_v=0.0,
-        mosaic=0.0,
-        mixup=0.0,
-        auto_augment=None,
-    )
+        # =========================================================================
+        # FLUXO CONCEITUAL DE LOGICA DE CORTE CONFORME A ESTRATÉGIA ATIVA
+        # =========================================================================
+        if strategy == "Strategy_A_F1_Fixed":
+            optimal_th = 0.5
+        else:
+            # Estratégia B: Localiza a pasta 'val' para varrer o limiar ideal
+            dataset_val_path = os.path.join(dataset_path, "val")
+            optimal_th = find_optimal_threshold(model_path=os.path.join(run_path, "weights", "best.pt"), 
+                                                dataset_val_path=dataset_val_path, 
+                                                imgsz=imgsz, 
+                                                run_path=run_path)
 
+        # Dispara o teste cego definitivo
+        dataset_test_path = os.path.join(dataset_path, "test")
+        run_evaluation(run_path=run_path, dataset_test_path=dataset_test_path, target_threshold=optimal_th, strategy_name=strategy, imgsz=imgsz)
 
-    for i, (name, _) in enumerate(model.model.named_parameters()):
-        print(f"Índice: {i} | Camada: {name}")
+        # Limpeza física de memória da GPU
+        del model
+        torch.cuda.empty_cache()
 
-    # Captura o caminho físico absoluto onde o YOLO salvou esta run específica
-    run_path = str(model.trainer.save_dir)
-    
-    print("\n" + "=" * 60)
-    print("Treinamento finalizado com sucesso!")
-    print(f"Resultados salvos em: -> {run_path}")
-    print("=" * 60)
-    
     return run_path
 
-# Mantém a retrocompatibilidade: se rodar 'python3 train.py' isolado, ele funciona normal
 if __name__ == "__main__":
     run_training()

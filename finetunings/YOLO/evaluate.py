@@ -1,83 +1,58 @@
 # evaluate.py
 
 import os
-import matplotlib.pyplot as plt
-import pandas as pd
-import seaborn as sns
+import json
+import random
+import time
+from datetime import datetime
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-)
-from ultralytics import YOLO
-from tqdm import tqdm
 import numpy as np
+import torch
+import matplotlib.pyplot as sns
+import matplotlib.pyplot as plt
+from PIL import Image, ImageDraw, ImageFont
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, confusion_matrix
+from ultralytics import YOLO
+import tqdm
 
-def run_evaluation(run_path, dataset_test_path="../../dataset_yolo/test", imgsz=224):
-    # Busca prioritária pelo peso recordista de F1, com fallback para o best.pt nativo
-    model_path = os.path.join(run_path, "weights", "best_f1.pt")
-    if not os.path.exists(model_path):
-        model_path = os.path.join(run_path, "weights", "best.pt")
+# Forçar reproducibilidade estrita em cada início de estratégia
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
-    if not os.path.exists(model_path):
-        raise FileNotFoundError(f"Erro: Nenhum arquivo de pesos válido encontrado em '{run_path}/weights/'")
-    if not os.path.exists(dataset_test_path):
-        raise FileNotFoundError(f"Erro: A pasta de teste '{dataset_test_path}' não foi encontrada.")
-
-    print(f"\n--- Iniciando Avaliação no Conjunto de TESTE ---")
-    print(f"Carregando pesos de: {model_path}")
-
+# =========================================================================
+# 🔍 CALIBRAÇÃO DO LIMIAR ÓTIMO SENSÍVEL APENAS NA VALIDAÇÃO (ESTRATÉGIA B)
+# =========================================================================
+def find_optimal_threshold(model_path, dataset_val_path, imgsz=224, run_path=""):
+    print("\n🔍 [Estratégia B] Calibrando limiar de decisão no conjunto de VALIDAÇÃO...")
     model = YOLO(model_path)
-    image_list = [str(p) for p in Path(dataset_test_path).rglob("*.png")]
-    print(f"Encontradas {len(image_list)} imagens no split de teste.")
+    
+    image_list_val = [str(p) for p in Path(dataset_val_path).rglob("*.png")]
+    if len(image_list_val) == 0:
+        print(f"⚠️ Aviso: Nenhuma imagem .png encontrada em {dataset_val_path}. Tentando buscar sem filtro de extensão...")
+        image_list_val = [str(p) for p in Path(dataset_val_path).rglob("*") if p.is_file()]
 
-    print("Rodando predições na GPU...")
-    results = model.predict(
-        source=image_list,
-        imgsz=imgsz,
-        conf=0.0,  # Garante o mapeamento probabilístico de 100% das imagens
-        device=0,  # Ativa a GPU dedicada
-        verbose=False,
-    )
-
-    # Configuração do diretório de predições de teste
-    preds_test_dir = os.path.join(run_path, "preds_test")
-    for c in ["0", "1"]:
-        os.makedirs(os.path.join(preds_test_dir, c), exist_ok=True)
-
+    results = model.predict(source=image_list_val, imgsz=imgsz, conf=0.0, device=0, verbose=False)
+    
     all_targets = []
     all_prob_class_1 = []
-
-    # 1. PRIMEIRA PASSAGEM: COLETA DE DADOS BRUTOS CONTINUOS DO YOLO
-    print("Extraindo distribuições probabilísticas contínuas...")
-    for caminho_original, r in zip(image_list, results):
-        caminho_img = Path(caminho_original)
-        classe_real_str = caminho_img.parent.name
-        
+    
+    for caminho_original, r in zip(image_list_val, results):
+        classe_real_str = Path(caminho_original).parent.name
         try:
-            true_class = int(classe_real_str)
-            # No YOLO-cls, r.probs.data é um tensor contendo as probabilidades ordenadas por índice
-            prob_c1 = float(r.probs.data[1].item()) 
-            
-            all_targets.append(true_class)
-            all_prob_class_1.append(prob_c1)
+            all_targets.append(int(classe_real_str))
+            all_prob_class_1.append(float(r.probs.data[1].item()))
         except ValueError:
-            print(f"\n[ERRO] Falha ao extrair classe do caminho: {caminho_original}")
-            raise
+            continue
 
     all_targets = np.array(all_targets)
     all_prob_class_1 = np.array(all_prob_class_1)
-
-    # 2. VARREDURA PARA DETECTAR O LIMIAR ÓTIMO DE F1-MACRO
-    print("📈 Calculando Curva de F1-Score por Limiar...")
+    
     thresholds = np.linspace(0.01, 0.99, 100)
     f1_scores_history = []
-    
     best_threshold = 0.5
     best_f1_macro = -1.0
     
@@ -90,103 +65,129 @@ def run_evaluation(run_path, dataset_test_path="../../dataset_yolo/test", imgsz=
             best_f1_macro = score_temp
             best_threshold = t
 
-    # 3. EXPORTAÇÃO DO GRÁFICO DA CURVA DE F1-SCORE
+    # Salva o gráfico de otimização da validação
     fig_f1, ax_f1 = plt.subplots(figsize=(7, 5))
-    ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro')
-    ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Ótimo = {best_threshold:.4f}')
+    ax_f1.plot(thresholds, f1_scores_history, color='purple', lw=2, label='F1-Macro (Val)')
+    ax_f1.axvline(best_threshold, color='red', linestyle='--', lw=1.5, label=f'Limiar Calibrado = {best_threshold:.4f}')
     ax_f1.set_xlabel('Limiar de Decisão (Threshold)', fontsize=11, weight='bold')
     ax_f1.set_ylabel('Score F1-Macro', fontsize=11, weight='bold')
-    ax_f1.set_title('Otimização de Limiar pelo F1-Macro (YOLO Teste)', fontsize=12, weight='bold')
+    ax_f1.set_title('Otimização de Limiar no Split de Validação', fontsize=12, weight='bold')
     ax_f1.legend(loc="lower center")
     ax_f1.grid(True, linestyle=':', alpha=0.6)
     
-    f1_graph_path = os.path.join(run_path, "f1_curve_test.png")
     plt.tight_layout()
-    plt.savefig(f1_graph_path, dpi=150)
+    plt.savefig(os.path.join(run_path, "f1_curve_validation.png"), dpi=150)
     plt.close(fig_f1)
-    print(f"✅ Gráfico da curva de F1 exportado para: {f1_graph_path}")
+    
+    print(f"🎯 Limiar ótimo fixado pela validação: {best_threshold:.4f} (F1-Macro: {best_f1_macro:.4f})")
+    return best_threshold
 
-    # 4. APLICAÇÃO DO LIMIAR ÓTIMO NAS PREDIÇÕES DO MODELO
-    print(f"🎯 Aplicando Limiar Otimizado de {best_threshold:.4f} nas decisões...")
-    all_predictions = (all_prob_class_1 >= best_threshold).astype(int)
+
+# =========================================================================
+# 📊 AVALIAÇÃO CEGA NO TESTE (ZERO DATA LEAKAGE)
+# =========================================================================
+def run_evaluation(run_path, dataset_test_path, target_threshold, strategy_name, imgsz=224):
+    model_path = os.path.join(run_path, "weights", "best_f1.pt")
+    if not os.path.exists(model_path):
+        model_path = os.path.join(run_path, "weights", "best.pt")
+
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"Erro: Nenhum arquivo de pesos válido encontrado em '{run_path}/weights/'")
+
+    print(f"\n--- Executando Avaliação Definitiva no Conjunto de TESTE ({strategy_name}) ---")
+    print(f"Aplicando Limiar Fixo: {target_threshold:.4f}")
+
+    model = YOLO(model_path)
+    image_list = [str(p) for p in Path(dataset_test_path).rglob("*.png")]
+    print(f"Processando {len(image_list)} amostras de teste...")
+
+    results = model.predict(source=image_list, imgsz=imgsz, conf=0.0, device=0, verbose=False)
+
+    preds_test_dir = os.path.join(run_path, "preds_test")
+    for c in ["0", "1"]:
+        os.makedirs(os.path.join(preds_test_dir, c), exist_ok=True)
+
+    all_targets = []
+    all_prob_class_1 = []
+
+    for caminho_original, r in zip(image_list, results):
+        classe_real_str = Path(caminho_original).parent.name
+        try:
+            all_targets.append(int(classe_real_str))
+            all_prob_class_1.append(float(r.probs.data[1].item()))
+        except ValueError:
+            continue
+
+    all_targets = np.array(all_targets)
+    all_prob_class_1 = np.array(all_prob_class_1)
+
+    # Aplica o corte estático decidido previamente
+    all_predictions = (all_prob_class_1 >= target_threshold).astype(int)
     all_confidences = [all_prob_class_1[idx] if p == 1 else (1.0 - all_prob_class_1[idx]) for idx, p in enumerate(all_predictions)]
 
-    # 5. SEGUNDA PASSAGEM: ANOTAÇÃO E GRAVAÇÃO DAS IMAGENS NO DISCO
-    print("Processando resultados, escrevendo confiança otimizada e salvando imagens...")
+    # Gravação de imagens anotadas
     for idx, (caminho_original, r) in enumerate(tqdm(zip(image_list, results), total=len(image_list), desc="Anotando Imagens")):
-        caminho_img = Path(caminho_original)
         true_class = all_targets[idx]
         pred_class = all_predictions[idx]
         conf_value = all_confidences[idx]
         
-        # Abre e prepara a renderização de texto
         img = Image.open(caminho_original).convert("RGB")
         draw = ImageDraw.Draw(img)
-        
         try:
             font = ImageFont.truetype("../unifont-15.0.04.ttf", 12)
         except IOError:
             font = ImageFont.load_default()
         
         texto_confianca = f"{conf_value * 100:.2f}%"
-        
-        pos_x, pos_y = 6, 6
-        bbox = draw.textbbox((pos_x, pos_y), texto_confianca, font=font)
+        bbox = draw.textbbox((6, 6), texto_confianca, font=font)
         padded_bbox = (bbox[0] - 2, bbox[1] - 2, bbox[2] + 2, bbox[3] + 2)
         draw.rectangle(padded_bbox, fill="black")
-        draw.text((pos_x, pos_y), texto_confianca, font=font, fill="yellow")
+        draw.text((6, 6), texto_confianca, font=font, fill="yellow")
         
-        # ALTERAÇÃO: Ajustado o nome do arquivo para casar com a nomenclatura original exata da ResNet
-        novo_nome_arquivo = f"{caminho_img.stem}_pred{pred_class}_gt{true_class}.png"
-        caminho_destino = os.path.join(preds_test_dir, str(pred_class), novo_nome_arquivo)
-        img.save(caminho_destino)
-        
-    print(f"-> Imagens processadas salvas com sucesso em: {preds_test_dir}/")
+        novo_nome_arquivo = f"{Path(caminho_original).stem}_pred{pred_class}_gt{true_class}.png"
+        img.save(os.path.join(preds_test_dir, str(pred_class), novo_nome_arquivo))
 
-    # 6. CÁLCULO E GRAVAÇÃO DO RELATÓRIO DE MÉTRICAS OTIMIZADAS
-    print("Calculando métricas finais...")
-    accuracy        = accuracy_score(all_targets, all_predictions)
-    prec_per_class  = precision_score(all_targets, all_predictions, average=None, zero_division=0)
-    rec_per_class   = recall_score(all_targets, all_predictions, average=None, zero_division=0)
-    cm              = confusion_matrix(all_targets, all_predictions)
+    # Cálculos estatísticos
+    accuracy = accuracy_score(all_targets, all_predictions)
+    f1_macro = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
+    prec_per_class = precision_score(all_targets, all_predictions, average=None, zero_division=0)
+    rec_per_class = recall_score(all_targets, all_predictions, average=None, zero_division=0)
+    cm = confusion_matrix(all_targets, all_predictions)
 
-    txt_output_path = os.path.join(run_path, "metricas_teste.txt")
-    with open(txt_output_path, "w", encoding="utf-8") as f:
-        f.write("==================================================\n")
-        f.write("     MÉTRICAS DO CONJUNTO DE TESTE (OTIMIZADO)     \n")
-        f.write("==================================================\n\n")
-        f.write(f"Modelo avaliado:     {model_path}\n")
-        f.write(f"Limiar de corte:     {best_threshold:.4f}\n")
-        f.write(f"Total de amostras:   {len(all_targets)}\n\n")
-        f.write(f"F1-Macro Otimizado:  {best_f1_macro:.4f}\n")
-        f.write(f"Acurácia Otimizada:  {accuracy:.4f} ({accuracy*100:.2f}%)\n\n")
-        f.write(f"Precision Classe 0:  {prec_per_class[0]:.4f}\n")
-        f.write(f"Precision Classe 1:  {prec_per_class[1]:.4f}\n\n")
-        f.write(f"Recall    Classe 0:  {rec_per_class[0]:.4f}\n")
-        f.write(f"Recall    Classe 1:  {rec_per_class[1]:.4f}\n")
+    # Exportação em JSON estruturado
+    metrics_json_dict = {
+        "strategy_name": str(strategy_name),
+        "total_test_samples": int(len(all_targets)),
+        "optimal_threshold": float(target_threshold),
+        "f1_macro_optimized": float(f1_macro),
+        "accuracy_optimized": float(accuracy),
+        "precision_class_0": float(prec_per_class[0]),
+        "precision_class_1": float(prec_per_class[1]),
+        "recall_class_0": float(rec_per_class[0]),
+        "recall_class_1": float(rec_per_class[1])
+    }
+    with open(os.path.join(run_path, "test_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(metrics_json_dict, f, indent=4)
 
-    print(f"-> Métricas textuais salvas com sucesso em: {txt_output_path}")
+    # Salva relatório em TXT plano tradicional
+    with open(os.path.join(run_path, "metricas_teste.txt"), "w", encoding="utf-8") as f:
+        f.write(f"==================================================\n")
+        f.write(f"    MÉTRICAS DE TESTE - ESTRATÉGIA: {strategy_name}\n")
+        f.write(f"==================================================\n\n")
+        f.write(f"Limiar de corte aplicado: {target_threshold:.4f}\n")
+        f.write(f"F1-Macro Alcançado:       {f1_macro:.4f}\n")
+        f.write(f"Acurácia Global:          {accuracy*100:.2f}%\n\n")
+        f.write(f"Precision Classe 0:       {prec_per_class[0]:.4f} | Classe 1: {prec_per_class[1]:.4f}\n")
+        f.write(f"Recall    Classe 0:       {rec_per_class[0]:.4f} | Classe 1: {rec_per_class[1]:.4f}\n")
 
-    # 7. GERAÇÃO DA MATRIZ DE CONFUSÃO HEATMAP ATUALIZADA
+    # Matriz de Confusão Heatmap
     plt.figure(figsize=(6, 5))
-    sns.heatmap(
-        cm, annot=True, fmt="d", cmap="Blues",
-        xticklabels=["Predito 0", "Predito 1"],
-        yticklabels=["Real 0", "Real 1"],
-        cbar=False, annot_kws={"size": 14, "weight": "bold"},
-    )
-    plt.title(f"Matriz de Confusão (Threshold: {best_threshold:.2f})", fontsize=11, pad=15, weight='bold')
-    plt.ylabel("Verdadeiro (Ground Truth)", fontsize=11)
-    plt.xlabel("Predito (Predicted)", fontsize=11)
-
-    plot_output_path = os.path.join(run_path, "matriz_confusao_teste.png")
-    plt.savefig(plot_output_path, dpi=300, bbox_inches="tight")
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=["Pred 0", "Pred 1"], yticklabels=["Real 0", "Real 1"], cbar=False, annot_kws={"size": 14, "weight": "bold"})
+    plt.title(f"Matriz de Confusão - {strategy_name}\n(Threshold: {target_threshold:.2f})", fontsize=10, pad=15, weight='bold')
+    plt.savefig(os.path.join(run_path, "matriz_confusao_teste.png"), dpi=300, bbox_inches="tight")
     plt.close()
-
-    print(f"-> Gráfico da nova matriz de confusão salvo em: {plot_output_path}")
-    print("\nProcesso de avaliação finalizado com alinhamento metodológico!")
 
 # Suporte standalone para execução manual passando uma pasta de experimentos antiga
 if __name__ == "__main__":
-    RUN_PATH = "runs/run_20260611_092258_lr0.0005_AdamW_res224_ep100_pat40"
-    run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo/test")
+    RUN_PATH = "runs/run_20260615_103931_yolo26x_freeze0_res224_lr0.0005_AdamW_ep200_pat40"
+    run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo_res224/test")

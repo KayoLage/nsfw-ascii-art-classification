@@ -3,6 +3,8 @@ import os
 import copy
 import torch
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
 
 import torch.nn.functional as F
 
@@ -92,7 +94,7 @@ class CustomClassificationValidator(ClassificationValidator):
         )
 
         # --- CHECKPOINT PELO MELHOR F1-MACRO ---
-        if getattr(self, "training", False):
+        if self.trainer is not None:
             if f1_macro > self.best_f1_score:
                 prev = self.best_f1_score
                 self.best_f1_score = f1_macro
@@ -124,7 +126,14 @@ class CustomClassificationValidator(ClassificationValidator):
         # e substitui 'fitness' pelo nosso f1_macro para o patience usar.
         stats = super().get_stats()
         stats["fitness"] = f1_macro
+
+        stats["metrics/f1_macro"]      = f1_macro
+        stats["metrics/f1_c1"]         = f1_c1
+        stats["metrics/precision_c1"]  = prec
+        stats["metrics/recall_c1"]     = rec
+
         return stats
+    
 
 
 # ==============================================================================
@@ -134,25 +143,119 @@ class WeightedClassificationTrainer(ClassificationTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        num_classe_0 = 2157
-        num_classe_1 = 163
-        total = num_classe_0 + num_classe_1
+        # 1. Recupera o caminho do dataset passado no model.train(data=...)
+        dataset_raiz = self.args.data
+        train_dir = os.path.join(dataset_raiz, "train")
 
-        w0 = total / (2.0 * num_classe_0)
-        w1 = total / (2.0 * num_classe_1)
+        if not os.path.exists(train_dir):
+            raise FileNotFoundError(
+                f"❌ [CUSTOM TRAINER] Pasta de treino não encontrada em: {train_dir}. "
+                f"Verifique o caminho do seu dataset."
+            )
 
-        self.class_weights = torch.tensor([w0, w1], dtype=torch.float32)
+        # 2. Varre as subpastas para mapear as classes e contar os arquivos
+        classes = sorted([c for c in os.listdir(train_dir) if os.path.isdir(os.path.join(train_dir, c))])
+        
+        contagem_por_classe = []
+        for classe in classes:
+            classe_path = os.path.join(train_dir, classe)
+            # Conta apenas arquivos reais, ignorando arquivos ocultos (ex: .DS_Store)
+            qtd = len([f for f in os.listdir(classe_path) if os.path.isfile(os.path.join(classe_path, f)) and not f.startswith('.')])
+            contagem_por_classe.append(qtd)
+
+        total_imagens = sum(contagem_por_classe)
+        num_classes = len(classes)
+
+        if total_imagens == 0:
+            raise ValueError(f"❌ [CUSTOM TRAINER] Nenhuma imagem encontrada dentro de {train_dir}")
+
+        # 3. Calcula os pesos baseados na frequência inversa de forma dinâmica
+        pesos = []
+        for qtd in contagem_por_classe:
+            # Fórmula padrão: total / (num_classes * qtd_da_classe)
+            w = total_imagens / (float(num_classes) * qtd) if qtd > 0 else 1.0
+            pesos.append(w)
+
+        # 4. Transfere os pesos para o tensor do PyTorch e joga para a GPU (se disponível)
+        self.class_weights = torch.tensor(pesos, dtype=torch.float32)
         if torch.cuda.is_available():
             self.class_weights = self.class_weights.cuda()
 
-        print(f"\n[CUSTOM TRAINER] Pesos -> Classe 0: {w0:.4f} | Classe 1: {w1:.4f}\n")
+        # 5. Log limpo no terminal para você acompanhar o setup inicial do treino
+        print("\n" + "=" * 70)
+        print("📊 [CUSTOM TRAINER] BALANCIAMENTO DE LOSS CALCULADO DINAMICAMENTE")
+        print("=" * 70)
+        for cls_name, qtd, peso in zip(classes, contagem_por_classe, pesos):
+            print(f"  └── Classe [{cls_name}]: {qtd} imagens | Peso na Loss: {peso:.4f}")
+        print("=" * 70 + "\n")
 
     def compute_loss(self, preds, batch):
-        """Aplica class weights na Cross Entropy."""
         targets = batch["cls"]
-        return F.cross_entropy(preds, targets, weight=self.class_weights)
+        return F.cross_entropy(
+            preds,
+            targets,
+            weight=self.class_weights,
+            label_smoothing=0.1  # ← ADICIONAR AQUI
+        )
 
     def get_validator(self):
         """Injeta o validador customizado."""
         self.loss_names = ["loss"]
         return CustomClassificationValidator(self.test_loader, self.save_dir, self.args)
+    
+    def plot_results(self):
+        # Mantém o results.png padrão do YOLO
+        super().plot_results()
+        # Gera um plot adicional com as métricas de F1
+        self._plot_f1_metrics()
+
+    def _plot_f1_metrics(self):
+        file = self.csv
+        if not file.exists():
+            return
+
+        try:
+            df = pd.read_csv(file)
+            epochs = df["epoch"].values
+
+            metrics_to_plot = [
+                ("train/loss",              "Train Loss"),
+                ("val/loss",                "Val Loss"),
+                ("metrics/accuracy_top1",   "Val Accuracy Top1"),
+                ("metrics/f1_macro",        "Val F1-Macro ← fitness"),
+                ("metrics/f1_c1",           "Val F1 Classe 1 (NSFW)"),
+                ("metrics/recall_c1",       "Val Recall Classe 1 (NSFW)"),
+            ]
+
+            # Filtra só as colunas que existem no CSV
+            disponíveis = [(col, title) for col, title in metrics_to_plot if col in df.columns]
+            n = len(disponíveis)
+            cols = 3
+            rows = (n + cols - 1) // cols
+
+            fig, axes = plt.subplots(rows, cols, figsize=(15, 4 * rows), tight_layout=True)
+            axes = np.array(axes).flatten()
+
+            for ax, (col, title) in zip(axes, disponíveis):
+                vals = df[col].values
+                ax.plot(epochs, vals, marker=".", markersize=3, linewidth=1, label="raw")
+                # Suavização simples (janela de 5)
+                if len(vals) >= 5:
+                    smooth = pd.Series(vals).rolling(5, center=True, min_periods=1).mean().values
+                    ax.plot(epochs, smooth, linewidth=2, linestyle="--", label="smooth")
+                ax.set_title(title, fontsize=10, fontweight="bold")
+                ax.set_xlabel("Época")
+                ax.legend(fontsize=7)
+                ax.grid(True, linestyle=":", alpha=0.5)
+
+            # Desativa os eixos sobressalentes
+            for ax in axes[n:]:
+                ax.set_visible(False)
+
+            save_path = self.save_dir / "results_f1_custom.png"
+            plt.savefig(save_path, dpi=150, bbox_inches="tight")
+            plt.close()
+            LOGGER.info(f"✅ Gráfico F1 customizado salvo em: {save_path}")
+
+        except Exception as e:
+            LOGGER.warning(f"⚠️ Falha ao gerar gráfico F1: {e}")
