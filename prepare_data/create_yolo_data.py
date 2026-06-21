@@ -12,9 +12,9 @@ from tqdm import tqdm
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
 URL_FONTE = "http://ftp.riken.jp/GNU/unifont/unifont-15.0.04/unifont-15.0.04.ttf"
-RESOLUCAO_YOLO = 1024  # Resolução exigida pelo YOLO-cls
+RESOLUCAO_YOLO = 224  # Resolução exigida pelo YOLO-cls
 
-data_path = '.././data/dataset_clean.csv'
+data_path = '.././data/dataset_final.csv'
 base_output_dir = f"../dataset_yolo_res{RESOLUCAO_YOLO}"
 
 coluna_texto = "texto"
@@ -160,7 +160,10 @@ def pipeline_preparacao_yolo():
         caminhos_imagens.append(caminho_salvamento)
 
     df_final["caminho_imagem"] = caminhos_imagens
-    df_final.to_csv("mapeamento_final_yolo_splits.csv", index=False)
+
+    # Descomente se quiser salvar mapeamento
+    #df_final.to_csv("mapeamento_final_yolo_splits.csv", index=False)
+    
     print("\n" + "=" * 50 + "\n🚀 Pipeline Executado!\n" + "=" * 50)
 
 

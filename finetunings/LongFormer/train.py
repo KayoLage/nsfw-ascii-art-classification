@@ -1,8 +1,10 @@
+# train.py
+
 import os
 import json
-import random
 import time
 import warnings
+import random
 from datetime import datetime
 import numpy as np
 import torch
@@ -10,14 +12,14 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 from transformers import LongformerForSequenceClassification
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
+from sklearn.metrics import confusion_matrix
 import matplotlib.pyplot as plt
 from tqdm import tqdm
-from data_loader import TokenDataLoader
 
-# ==========================================
-# CONFIGURAÇÃO DE SILENCIAMENTO DE AVISOS
-# ==========================================
+# Importando o loader específico de texto e o motor de métricas universal
+from data_loader import TokenDataLoader
+from utils import compute_core_metrics, FocalLoss
+
 warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missing from font.*")
 
 def set_seed(seed=42):
@@ -27,31 +29,32 @@ def set_seed(seed=42):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-# ==========================================
-# FUNÇÃO DE CONFIGURAÇÃO DE CAMADAS (FREEZE)
-# ==========================================
 def configure_encoder_freezing(model, unfreeze_layers):
-    for param in model.longformer.parameters():
+    for param in model.parameters():
         param.requires_grad = False
+        
     encoder_layers = model.longformer.encoder.layer
     num_layers = len(encoder_layers)
-    for i in range(min(unfreeze_layers, num_layers)):
-        layer_idx = -(i + 1)
-        for param in encoder_layers[layer_idx].parameters():
-            param.requires_grad = True
+    
+    if unfreeze_layers > 0:
+        print(f"\n🔓 [TRANSFORMER] Descongelando as {unfreeze_layers} últimas camadas do Encoder:")
+        for i in range(min(unfreeze_layers, num_layers)):
+            layer_idx = -(i + 1)
+            print(f"   -> 🟢 Ativando gradientes para a camada do encoder: {num_layers + layer_idx}")
+            for param in encoder_layers[layer_idx].parameters():
+                param.requires_grad = True
+    else:
+        print(f"\n🔒 [TRANSFORMER] Modo Extrator de Features Puro (Todas as {num_layers} camadas do encoder CONGELADAS).")
+            
+    print(f"🔧 [CLASSIFIER] Descongelando cabeça de classificação linear (classifier).\n")
     for param in model.classifier.parameters():
         param.requires_grad = True
 
-
-# ==========================================
-# PIPELINE DE TREINO E VALIDAÇÃO
-# ==========================================
-def train(model, loader, criterion, optimizer, device, epoch, writer):
+def train(model, loader, criterion, optimizer, device, epoch):
     model.train()
     running_loss = 0.0
     total_samples = 0
-    
-    pbar = tqdm(loader, desc=f"[Treino] Lotes", leave=False)
+    pbar = tqdm(loader, desc=f"Treinando Ep {epoch}", leave=False)
     for batch_inputs, labels in pbar:
         input_ids = batch_inputs["input_ids"].to(device)
         attention_mask = batch_inputs["attention_mask"].to(device)
@@ -69,22 +72,16 @@ def train(model, loader, criterion, optimizer, device, epoch, writer):
         total_samples += labels.size(0)
         pbar.set_postfix({"Loss": f"{loss.item():.4f}"})
         
-    epoch_loss = running_loss / total_samples
-    print(f"[Treino] Loss Consolidada: {epoch_loss:.4f}")
-    writer.add_scalar("Loss/Train", epoch_loss, epoch)
-    return epoch_loss
-
+    return running_loss / total_samples
 
 def validate(model, loader, criterion, device, epoch, writer):
     model.eval()
     running_loss = 0.0
     total_samples = 0
-    all_targets = []
-    all_predictions = []
+    all_targets, all_predictions = [], []
     
-    pbar = tqdm(loader, desc=f"[Validação] Calculando", leave=False)
     with torch.no_grad():
-        for batch_inputs, labels in pbar:
+        for batch_inputs, labels in loader:
             input_ids = batch_inputs["input_ids"].to(device)
             attention_mask = batch_inputs["attention_mask"].to(device)
             labels = labels.to(device)
@@ -103,34 +100,22 @@ def validate(model, loader, criterion, device, epoch, writer):
             all_predictions.extend(predicted.cpu().numpy())
             
     val_loss = running_loss / total_samples
-    acc = accuracy_score(all_targets, all_predictions)
-    f1 = f1_score(all_targets, all_predictions, average='macro', zero_division=0)
-    recall = recall_score(all_targets, all_predictions, average='macro', zero_division=0)
-    precision = precision_score(all_targets, all_predictions, average='macro', zero_division=0)
-
-    print(f"[Val] Loss: {val_loss:.4f} | Acc (th=0.5): {acc*100:.2f}% | F1 Macro (th=0.5): {f1:.4f}")
+    
+    # 🌟 CHAMADA AO MOTOR UNIVERSAL DE MÉTRICAS (Alinhado com as outras redes)
+    res = compute_core_metrics(y_true=all_targets, y_pred=all_predictions)
+    f1_macro = res["f1_macro"]
     
     writer.add_scalar("Loss/Validation", val_loss, epoch)
-    writer.add_scalar("Metrics/Accuracy_th0.5", acc, epoch)
-    writer.add_scalar("Metrics/F1-Score_Macro_th0.5", f1, epoch)
-    writer.add_scalar("Metrics/Recall_Macro_th0.5", recall, epoch)
-    writer.add_scalar("Metrics/Precision_Macro_th0.5", precision, epoch)
-    
-    return val_loss, f1
+    writer.add_scalar("Metrics/F1-Macro", f1_macro, epoch)
+    return val_loss, f1_macro
 
-
-# ==========================================
-# AVALIAÇÃO CEGA NO TESTE (FIXADO TH=0.5)
-# ==========================================
-def test(model, loader, device, experiment_dir, threshold=0.5):
-    print(f"\n" + "="*40 + f"\nIniciando Avaliação no Dataset de TESTE (Limiar Fixo: {threshold:.4f})...")
+def test(model, loader, device, experiment_dir, loss_type, threshold=0.5):
+    print(f"\n⏳ Executando Inferência Cega de Teste (Limiar: {threshold:.4f})...")
     model.eval()
-    all_targets = []
-    all_class_1_probs = []
+    all_targets, all_class_1_probs = [], []
     
-    pbar = tqdm(loader, desc="[Teste] Processando", leave=False)
     with torch.no_grad():
-        for batch_inputs, labels in pbar:
+        for batch_inputs, labels in loader:
             input_ids = batch_inputs["input_ids"].to(device)
             attention_mask = batch_inputs["attention_mask"].to(device)
             outputs = model(input_ids=input_ids, attention_mask=attention_mask)
@@ -141,44 +126,34 @@ def test(model, loader, device, experiment_dir, threshold=0.5):
             
     all_targets = np.array(all_targets)
     all_class_1_probs = np.array(all_class_1_probs)
-    
     final_preds = (all_class_1_probs >= threshold).astype(int)
-    final_acc = accuracy_score(all_targets, final_preds)
-    f1_macro = f1_score(all_targets, final_preds, average='macro', zero_division=0)
     
-    precision_per_class = precision_score(all_targets, final_preds, average=None, zero_division=0)
-    recall_per_class = recall_score(all_targets, final_preds, average=None, zero_division=0)
+    # 🌟 EXTRAÇÃO UNIFORME DE MÉTRICAS VIA UTILS.PY PARA O JSON DE TESTE
+    test_res = compute_core_metrics(y_true=all_targets, y_pred=final_preds)
     
     test_metrics_report = {
+        "model_architecture": "longformer-base",
+        "loss_type": str(loss_type),
         "total_test_samples": int(len(all_targets)),
         "optimal_threshold": float(threshold),
-        "f1_macro_optimized": float(f1_macro),
-        "accuracy_optimized": float(final_acc),
-        "precision_class_0": float(precision_per_class[0]),
-        "precision_class_1": float(precision_per_class[1]),
-        "recall_class_0": float(recall_per_class[0]),
-        "recall_class_1": float(recall_per_class[1])
+        "f1_macro": test_res["f1_macro"],
+        "accuracy": test_res["accuracy"],
+        "precision_class_0": test_res["sfw_precision"],
+        "precision_class_1": test_res["nsfw_precision"],
+        "recall_class_0": test_res["sfw_recall"],
+        "recall_class_1": test_res["nsfw_recall"],
+        "evaluation_timestamp": str(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     }
     
-    report_json_path = os.path.join(experiment_dir, "test_metrics.json")
-    with open(report_json_path, "w", encoding="utf-8") as f:
-        json.dump(test_metrics_report, f, indent=4)
+    with open(os.path.join(experiment_dir, "test_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(test_metrics_report, f, indent=4, ensure_ascii=False)
 
-    # Matriz de Confusão
     cm = confusion_matrix(all_targets, final_preds)
     fig_cm, ax_cm = plt.subplots(figsize=(6, 5))
-    im = ax_cm.imshow(cm, cmap='Blues', interpolation='nearest')
+    im = ax_cm.imshow(cm, cmap='Purples', interpolation='nearest')
     fig_cm.colorbar(im, ax=ax_cm)
-    
-    class_names = ["Classe 0", "Classe 1"]
-    ax_cm.set_xticks(np.arange(2))
-    ax_cm.set_yticks(np.arange(2))
-    ax_cm.set_xticklabels(class_names)
-    ax_cm.set_yticklabels(class_names)
-    
-    ax_cm.set_xlabel('Predito (Predicted)', fontsize=11, weight='bold')
-    ax_cm.set_ylabel('Verdadeiro (Ground Truth)', fontsize=11, weight='bold')
-    ax_cm.set_title(f'Matriz de Confusão\n(Threshold: {threshold:.4f})', fontsize=12, weight='bold')
+    ax_cm.set_xticks(np.arange(2)); ax_cm.set_yticks(np.arange(2))
+    ax_cm.set_xticklabels(["SFW (0)", "NSFW (1)"]); ax_cm.set_yticklabels(["SFW (0)", "NSFW (1)"])
     
     thresh = cm.max() / 2.0
     for i in range(2):
@@ -187,152 +162,131 @@ def test(model, loader, device, experiment_dir, threshold=0.5):
                        color="white" if cm[i, j] > thresh else "black", fontsize=12, weight='bold')
             
     plt.tight_layout()
-    cm_path = os.path.join(experiment_dir, "confusion_matrix_test.png")
-    plt.savefig(cm_path, dpi=300)
+    plt.savefig(os.path.join(experiment_dir, "confusion_matrix_test.png"), dpi=150)
     plt.close(fig_cm)
+    return test_res["f1_macro"]
 
-    print("-"*40)
-    print(f"🎯 Resultados de Teste Gravados:")
-    print(f"Acurácia Global              : {final_acc*100:.2f}%")
-    print(f"F1-Score Macro               : {f1_macro:.4f}")
-    print(f"Classe 0 -> Precision: {precision_per_class[0]:.4f} | Recall: {recall_per_class[0]:.4f}")
-    print(f"Classe 1 -> Precision: {precision_per_class[1]:.4f} | Recall: {recall_per_class[1]:.4f}")
-    print("-" * 40)
-    print(f"💾 Relatório JSON salvo em: {report_json_path}")
-    print(f"🖼️  Matriz de Confusão salva em: {cm_path}")
-    print("="*40)
+# ==============================================================================
+# FUNÇÃO CENTRAL DE ORQUESTRAÇÃO DO LONGFORMER
+# ==============================================================================
+def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10, 
+                 batch_size=12, lr=2e-5, weight_decay=1e-2, patience=40, 
+                 unfreeze_layers=2, label_smoothing=0.0, max_sequence_length=4096,
+                 loss_type="focal", alpha_focal=0.80, gamma_focal=2.0):
 
-
-# ==========================================
-# ORQUESTRADOR GLOBAL DO EXPERIMENTO
-# ==========================================
-if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Rodando no dispositivo: {device}")
-
-    # Forçar semente global antes do início do fluxo
     set_seed(42)
 
     MODEL_NAME = "longformer-base"
     HF_PATH = "allenai/longformer-base-4096"
-    BATCH_SIZE = 16                  
-    DATASET_PATH = '../../dataset_txt'
-    LR = 2e-5                       
-    PATIENCE = 5                    
-    MAX_EPOCHS = 50
-    MAX_SEQUENCE_LENGTH = 4096 
-    UNFREEZE_BACKBONE_LAYERS = 1    
+    
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    # Configuração de diretórios e logs unificados
-    pos_fix = f"bs{BATCH_SIZE}_lr{LR}_unfreeze{UNFREEZE_BACKBONE_LAYERS}"
-    experiment_dir = f"runs/run_{timestamp}_F1_Macro_Optimized_{pos_fix}"
+    pos_fix = f"unfreeze{unfreeze_layers}_bs{batch_size}_lr{lr}_loss_{loss_type}"
+    if loss_type == "focal":
+        pos_fix += f"_a{alpha_focal}_g{gamma_focal}"
+    if label_smoothing != 0:
+        pos_fix += f"_lbSmooth{label_smoothing}"
+        
+    experiment_dir = f"runs/run_{timestamp}_{pos_fix}"
     os.makedirs(experiment_dir, exist_ok=True)
     checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
 
-    # Carrega os DataLoaders
-    loader = TokenDataLoader(DATASET_PATH, batch_size=BATCH_SIZE, num_workers=4, max_length=MAX_SEQUENCE_LENGTH)
+    loader = TokenDataLoader(dataset_path, batch_size=batch_size, num_workers=4, max_length=max_sequence_length)
     train_loader, train_classes = loader.get_loader('train')
     val_loader, _ = loader.get_loader('val')
     test_loader, _ = loader.get_loader('test')
     native_tokenizer = loader.collate_fn.tokenizer
     num_classes = len(train_classes)
 
-    # Cálculo dos Pesos Inversos da Frequência para tratar o desbalanceamento 1:5
     if hasattr(train_loader.dataset, 'labels'): train_labels = np.array(train_loader.dataset.labels)
     elif hasattr(train_loader.dataset, 'targets'): train_labels = np.array(train_loader.dataset.targets)
-    else: train_labels = np.array([label for _, label in train_loader.dataset])
+    else: train_labels = np.array([lbl for _, lbl in train_loader.dataset])
         
-    count_class_0, count_class_1 = np.sum(train_labels == 0), np.sum(train_labels == 1)
-    weight_0 = len(train_labels) / (num_classes * count_class_0)
-    weight_1 = len(train_labels) / (num_classes * count_class_1)
-    class_weights = torch.tensor([weight_0, weight_1], dtype=torch.float, device=device)
+    contagens = np.bincount(train_labels)
+    total_amostras = len(train_labels)
+    pesos_suaves = np.sqrt(total_amostras / contagens)
+    class_weights = torch.tensor(pesos_suaves / np.mean(pesos_suaves), dtype=torch.float, device=device)
 
-    # Alocação limpa do modelo
     model = LongformerForSequenceClassification.from_pretrained(HF_PATH, num_labels=num_classes)
     model.resize_token_embeddings(len(native_tokenizer))
-    configure_encoder_freezing(model, unfreeze_layers=UNFREEZE_BACKBONE_LAYERS)
+    configure_encoder_freezing(model, unfreeze_layers=unfreeze_layers)
     model = model.to(device)
 
-    optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=LR, weight_decay=1e-2)
-    criterion = nn.CrossEntropyLoss(weight=class_weights)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=2) # scheduler agora monitora o F1 (modo max)
+    optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=weight_decay)
+    
+    # CHAVEAMENTO DINÂMICO E CENTRALIZADO DA LOSS
+    if loss_type == "focal":
+        criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal, label_smoothing=label_smoothing)
+        print(f"📊 [LONGFORMER LOSS] FOCAL LOSS ATIVADA | Alpha: {alpha_focal} | Gamma: {gamma_focal}")
+    else:
+        criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
+        print("📊 [LONGFORMER LOSS] WEIGHTED CROSS-ENTROPY (RAIZ QUADRADA) ATIVADA")
+    
+    scheduler_warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs)
+    scheduler_plateau = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=2)
+    
     writer = SummaryWriter(log_dir=experiment_dir)
-
-    # Variáveis de monitoramento focadas puramente em F1-Macro
     patience_counter = 0
     best_f1_macro = 0.0
-    history_epochs, history_train_loss, history_val_loss, history_val_f1 = [], [], [], []
+    history_epochs, history_train_loss, history_val_loss = [], [], []
 
-    print(f"\n" + "#"*80)
-    print(f"🚀 PIPELINE EXCLUSIVO ATIVADO: FOCO EM F1-MACRO (TH=0.5)")
-    print("#"*80)
+    print("➔" * 70)
+    print(f"🔬 DISPARANDO EXP LONGFORMER | LOSS: {loss_type.upper()} | UNFREEZE LAYERS: {unfreeze_layers}")
+    print("➔" * 70)
 
     try:
-        for epoch in range(1, MAX_EPOCHS + 1):
-            start_time = time.time()
+        for epoch in range(1, epochs + 1):
+            current_lr = optimizer.param_groups[0]['lr']
+            warmup_tag = " (Warmup)" if epoch <= warmup_epochs else ""
             
-            train_loss = train(model, train_loader, criterion, optimizer, device, epoch, writer)
+            train_loss = train(model, train_loader, criterion, optimizer, device, epoch)
             val_loss, val_f1 = validate(model, val_loader, criterion, device, epoch, writer)
             
-            epoch_duration = time.time() - start_time
-            mins, secs = divmod(epoch_duration, 60)
-            print(f"⏱  Tempo da Época {epoch}: {int(mins)}m {int(secs)}s")
-            writer.add_scalar("Time/Epoch_Duration", epoch_duration, epoch)
+            print(f"[Época {epoch}]{warmup_tag} LR: {current_lr:.2e} | Train Loss: {train_loss:.4f} | Val F1-Macro: {val_f1:.4f}")
+            writer.add_scalar("Loss/Train", train_loss, epoch)
+            writer.add_scalar("Misc/Learning_Rate", current_lr, epoch)
             
             history_epochs.append(epoch)
             history_train_loss.append(train_loss)
             history_val_loss.append(val_loss)
-            history_val_f1.append(val_f1)
             
-            # Altera o scheduler para reduzir o LR se o F1-Macro parar de subir
-            scheduler.step(val_f1)
+            if epoch <= warmup_epochs:
+                scheduler_warmup.step()
+            else:
+                scheduler_plateau.step(val_f1)
             
-            # =============================================================
-            # CHECKPOINT BASEADO EXCLUSIVAMENTE NO MAIOR F1-MACRO DA VALIDAÇÃO
-            # =============================================================
             if val_f1 > best_f1_macro:
                 best_f1_macro = val_f1
                 patience_counter = 0
                 torch.save(model.state_dict(), checkpoint_path)
-                print(f"-> 🔥 [RECORDISTA] Checkpoint salvo: Novo maior F1 Macro ({val_f1:.4f})")
+                print(f"   -> 🔥 [RECORDISTA] Novo pico de F1-Macro: {val_f1:.4f}")
             else:
-                patience_counter += 1
-                print(f"-> Sem melhora no F1-Macro por {patience_counter}/{PATIENCE} épocas.")
-
-            if patience_counter >= PATIENCE:
-                print(f"\n[Early Stopping] Treinamento interrompido na época {epoch}.")
-                break
-
+                if epoch > warmup_epochs:
+                    patience_counter += 1
+                    print(f"   -> Sem melhora no F1-Macro por {patience_counter}/{patience} épocas.")
+                    if patience_counter >= patience:
+                        print(f"\n🛑 Early Stopping acionado na época {epoch}.")
+                        break
+                        
     except KeyboardInterrupt:
-        print(f"\n🛑 Execução interrompida via Ctrl+C pelo usuário! Gerando gráficos com dados atuais...")
+        print("\n🛑 Interrupção manual detectada! Pulando para salvamento de artefatos...")
 
-    # Geração das curvas de histórico locais
     if len(history_epochs) > 0:
-        plt.figure(figsize=(9, 5))
-        plt.plot(history_epochs, history_train_loss, label="Loss Treino", color="#1f77b4", marker='o')
-        plt.plot(history_epochs, history_val_loss, label="Loss Validação", color="#d62728", marker='s')
-        plt.title("Evolução da Perda (Loss)", fontweight='bold')
-        plt.grid(True, linestyle="--", alpha=0.6); plt.legend(); plt.tight_layout()
-        plt.savefig(os.path.join(experiment_dir, "loss_curve.png"), dpi=300); plt.close()
+        plt.figure(figsize=(8, 5))
+        plt.plot(history_epochs, history_train_loss, label='Train Loss', color='#1f77b4', marker='o', markersize=4)
+        plt.plot(history_epochs, history_val_loss, label='Val Loss', color='#ff7f0e', marker='o', markersize=4)
+        plt.xlabel('Época')
+        plt.ylabel('Loss')
+        plt.title(f'Curva de Perda - Longformer ({loss_type.upper()})')
+        plt.legend()
+        plt.grid(True, linestyle='--', alpha=0.6)
+        plt.tight_layout()
+        plt.savefig(os.path.join(experiment_dir, "loss_training_validation.png"), dpi=150)
+        plt.close()
 
-        plt.figure(figsize=(9, 5))
-        plt.plot(history_epochs, history_val_f1, label="F1-Score Macro (Val, th=0.5)", color="#2ca02c", marker='^')
-        plt.title("Evolução do F1-Score Macro", fontweight='bold')
-        plt.grid(True, linestyle="--", alpha=0.6); plt.legend(); plt.tight_layout()
-        plt.savefig(os.path.join(experiment_dir, "f1_macro_curve.png"), dpi=300); plt.close()
-
-    # Recupera o melhor modelo com maior F1-Macro antes do teste cego
     if os.path.exists(checkpoint_path):
         model.load_state_dict(torch.load(checkpoint_path, map_location=device))
 
-    # Execução do teste definitivo com limiar clássico de 0.5
-    test(model, test_loader, device, experiment_dir, threshold=0.5)
+    f1_teste_final = test(model, test_loader, device, experiment_dir, loss_type=loss_type, threshold=0.5)
     writer.close()
-    
-    del model, optimizer, scheduler, criterion
-    torch.cuda.empty_cache()
-
-    print("\n" + "="*80)
-    print(" 🎉 EXPERIMENTO CONCLUÍDO COM SUCESSO! ARTEFATOS GRAVADOS EM DISCO. 🎉")
-    print("="*80)
+    return experiment_dir, f1_teste_final

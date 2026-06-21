@@ -25,7 +25,7 @@ def set_seed(seed=42):
 # =========================================================================
 def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224):
     
-    # Pega o melhor modelo salvo pelo nosso validador customizado (best_f1.pt)
+    # Pega o melhor modelo保存 pelo nosso validador customizado (best_f1.pt)
     model_path = os.path.join(run_path, "weights", "best_f1.pt")
 
     if not os.path.exists(model_path):
@@ -131,17 +131,32 @@ def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224)
         f.write(f"Precision Classe 0:       {prec_per_class[0]:.4f} | Classe 1: {prec_per_class[1]:.4f}\n")
         f.write(f"Recall    Classe 0:       {rec_per_class[0]:.4f} | Classe 1: {rec_per_class[1]:.4f}\n")
 
-    # Matriz de Confusão
-    fig_cm, ax_cm = plt.subplots(figsize=(6, 5))
-    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=["Pred 0", "Pred 1"], yticklabels=["Real 0", "Real 1"], cbar=False, annot_kws={"size": 14, "weight": "bold"}, ax=ax_cm)
-    ax_cm.set_title(f"Matriz de Confusão - F1-Macro Otimizado\n(Threshold: {target_threshold:.2f})", fontsize=10, pad=15, weight='bold')
-    ax_cm.set_xlabel('Predito (Predicted)', fontsize=11)
-    ax_cm.set_ylabel('Verdadeiro (Ground Truth)', fontsize=11)
+    # =========================================================================
+    # 🖼️ MATRIZ DE CONFUSÃO MINIMALISTA (PADRÃO ARTIGO)
+    # =========================================================================
+    fig_cm, ax_cm = plt.subplots(figsize=(5, 4.5)) # Ajuste leve na proporção para manter os blocos quadrados
+    
+    sns.heatmap(
+        cm, 
+        annot=True, 
+        fmt="d", 
+        cmap="Blues", 
+        xticklabels=["Pred 0", "Pred 1"], 
+        yticklabels=["Real 0", "Real 1"], 
+        cbar=False, 
+        annot_kws={"size": 14, "weight": "bold"}, 
+        ax=ax_cm
+    )
+
+    # Remove os títulos e as descrições redundantes dos eixos textuais
+    ax_cm.set_title("")
+    ax_cm.set_xlabel("")
+    ax_cm.set_ylabel("")
 
     plt.tight_layout()
     plt.savefig(os.path.join(run_path, "matriz_confusao_teste.png"), dpi=300, bbox_inches="tight")
     plt.close()
 
 if __name__ == "__main__":
-    RUN_PATH = "runs/run_20260615_103931_yolo26x_freeze0_res224_lr0.0005_AdamW_ep200_pat40"
+    RUN_PATH = "runs/run_20260616_120614_yolo26x_freeze2_res224_MELHOR"
     run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo_res224/test", target_threshold=0.5)

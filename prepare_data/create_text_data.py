@@ -100,7 +100,7 @@ if __name__ == "__main__":
     # Garante a consistência determinística global antes de fatiar o dataset
     set_seed(42)
 
-    CSV_INPUT = ".././data/dataset_clean.csv"
+    CSV_INPUT = ".././data/dataset_final.csv"
     OUTPUT_DIRECTORY = "../dataset_txt"
 
     # Define as proporções exatas (70% treino, 20% validação, 10% teste)

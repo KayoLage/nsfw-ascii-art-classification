@@ -60,6 +60,7 @@ ipython_config.py
 coverage.xml
 htmlcov/
 .cache/
+*.cache
 
 # =========================
 # Logs
@@ -117,4 +118,7 @@ runs/
 *.pt
 *.pth
 
+# Debugs
 inspecao_duplicatas/
+debug*
+debugs*

@@ -149,7 +149,9 @@ def pipeline_preparacao_resnet(data_path, train_ratio, val_ratio, test_ratio):
         caminhos_imagens.append(caminho_salvamento)
 
     df_final["caminho_imagem"] = caminhos_imagens
-    df_final.to_csv("mapeamento_final_resnet_splits.csv", index=False)
+    
+    # Descomente se quiser salvar mapeamento
+    #df_final.to_csv("mapeamento_final_resnet_splits.csv", index=False)
 
     # --- RELATÓRIO FINAL ---
     print("\n" + "=" * 50)
@@ -177,7 +179,7 @@ if __name__ == "__main__":
 
     # Configuração dos caminhos de dados
     base_data_dir = '.././data'
-    data_path     = f"{base_data_dir}/dataset_clean.csv"
+    data_path     = f"{base_data_dir}/dataset_final.csv"
 
     if TRAIN + VAL + TEST != 100:
         print(f"ERRO: A soma dos splits resulta em {TRAIN + VAL + TEST}%, mas deve ser exatamente 100%!")
