@@ -13,7 +13,3 @@
 
 * `prepare_data/`:
     - Prepare data to the different finetuned models
-
---- 
-
-## Contributors: Kayo, Thúlio, Marcus
