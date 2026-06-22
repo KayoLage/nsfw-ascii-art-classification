@@ -1,25 +1,26 @@
 # train.py
 import os
+import glob
 import json
 import time
+import shutil
 import torch
 import random
-import evaluate
 import numpy as np
 import transformers
 from datetime import datetime
 import matplotlib.pyplot as plt
+from transformers import (
+    ViTImageProcessor, ViTForImageClassification,
+    EarlyStoppingCallback, TrainerCallback, TrainerState, TrainerControl
+)
 
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
-from transformers import ViTImageProcessor, ViTForImageClassification, TrainingArguments, EarlyStoppingCallback
-
-# Importando seus módulos locais customizados e o motor universal
-from losses import CustomLossTrainer
+# Importações customizadas do ecossistema local
+from custom_trainer import CustomLossTrainer, CustomTrainingArguments
 from logger import VisualLogCallback
 from data_loader import get_prepared_dataset, collate_fn
-from utils import compute_core_metrics, FocalLoss
+from utils import compute_core_metrics
 
-# Silenciar logs redundantes e avisos padrões do Hugging Face no terminal
 transformers.utils.logging.set_verbosity_error()
 
 def set_seed(seed=42):
@@ -28,127 +29,227 @@ def set_seed(seed=42):
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
+
 # ==============================================================================
-# FUNÇÃO CENTRAL DE ORQUESTRAÇÃO DO ViT
+# CALLBACK: SALVA HIPERPARÂMETROS DE CADA TRIAL INDIVIDUAL EM JSON
 # ==============================================================================
-def run_training(data_dir="../../dataset_yolo_res224", 
+class TrialLifecycleLoggerCallback(TrainerCallback):
+    """
+    Audita e escreve no disco as configurações completas de cada Trial do Optuna.
+    Grava no início do treino (reproducibilidade garantida) e atualiza com o score no final.
+    """
+    def __init__(self, global_output_dir):
+        self.global_output_dir = global_output_dir
+        self.trials_dir = os.path.join(self.global_output_dir, "trials_history")
+        os.makedirs(self.trials_dir, exist_ok=True)
+        self.current_trial_idx = 0
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        self.current_trial_idx += 1
+        trial_name = getattr(state, "trial_name", f"trial_{self.current_trial_idx}")
+        
+        self.current_trial_data = {
+            "trial_id": trial_name,
+            "timestamp_start": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "Running/Interrupted",
+            "best_eval_f1_macro": None,
+            "hyperparameters": {
+                "learning_rate": args.learning_rate,
+                "weight_decay": args.weight_decay,
+                "loss_type": getattr(args, "loss_type", "ce"), # 🌟 Padronizado default para "ce"
+                "alpha_focal": getattr(args, "alpha_focal", None),
+                "gamma_focal": getattr(args, "gamma_focal", None),
+                "label_smoothing": getattr(args, "label_smoothing", None),
+                "unfreeze_blocks": getattr(args, "unfreeze_blocks", None),
+                "batch_size": args.per_device_train_batch_size,
+                "max_epochs_allowed": args.num_train_epochs
+            }
+        }
+        with open(os.path.join(self.trials_dir, f"{trial_name}.json"), "w") as f:
+            json.dump(self.current_trial_data, f, indent=4)
+
+    def on_train_end(self, args, state, control, **kwargs):
+        trial_name = getattr(state, "trial_name", f"trial_{self.current_trial_idx}")
+        best_f1 = -1.0
+        for log in state.log_history:
+            if "eval_f1_macro" in log:
+                if log["eval_f1_macro"] > best_f1:
+                    best_f1 = log["eval_f1_macro"]
+
+        self.current_trial_data["status"] = "Success" if best_f1 != -1.0 else "Completed (No Eval Metrics)"
+        self.current_trial_data["best_eval_f1_macro"] = best_f1
+        self.current_trial_data["timestamp_end"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        with open(os.path.join(self.trials_dir, f"{trial_name}.json"), "w") as f:
+            json.dump(self.current_trial_data, f, indent=4)
+        print(f"📝 [AUDITORIA] Resultado do {trial_name} salvo com sucesso in json.")
+
+
+# ==============================================================================
+# CALLBACK: RASTREIA A MELHOR ÉPOCA HISTÓRICA E FAZ FAXINA DE CHECKPOINTS
+# ==============================================================================
+class BestEpochTrackerCallback(TrainerCallback):
+    def __init__(self):
+        self.best_f1 = -1.0
+        self.best_epoch = 0
+
+    def on_evaluate(self, args, state, control, metrics=None, **kwargs):
+        f1 = metrics.get("eval_f1_macro", -1.0)
+        if f1 > self.best_f1:
+            self.best_f1 = f1
+            self.best_epoch = int(round(state.epoch))
+
+    def on_train_end(self, args, state, control, **kwargs):
+        checkpoints = glob.glob(os.path.join(args.output_dir, "checkpoint-*"))
+        for ckpt in checkpoints:
+            shutil.rmtree(ckpt, ignore_errors=True)
+        if checkpoints:
+            print(f"🧹 {len(checkpoints)} checkpoint(s) intermediário(s) limpo(s).")
+
+
+# ==============================================================================
+# CORE PIPELINE EXECUTIVE
+# ==============================================================================
+def run_training(data_dir="../../dataset_yolo_res224",
                  model_name="AdamCodd/vit-base-nsfw-detector",
-                 epochs=200, 
-                 batch_size=32, 
-                 lr=5e-5, 
-                 weight_decay=1e-2, 
-                 lr_scheduler="cosine",
-                 loss_type="focal", 
-                 label_smoothing=0.0, 
-                 alpha_focal=0.80, 
-                 gamma_focal=2.0,
-                 early_stopping_patience=40, 
-                 unfreeze_blocks=2):
+                 epochs=150,
+                 trial_epochs=50,
+                 batch_size=32,
+                 early_stopping_payout=40,
+                 trial_early_stopping=12,
+                 unfreeze_blocks=2,
+                 n_trials=10):
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    set_seed(42) # Garante a mesma inicialização e ordem de batches para comparação justa
-
-    # Carrega e prepara o dataset para o modelo atual
+    set_seed(42)
     processor = ViTImageProcessor.from_pretrained(model_name)
     prepared_ds = get_prepared_dataset(data_dir=data_dir, processor=processor)
-    
+
     timestamp_pipeline = datetime.now().strftime("%Y%m%d_%H%M%S")
-    hyperparams_str = f"ep{epochs}_bs{batch_size}_lr{lr}_unfreeze{unfreeze_blocks}_loss_{loss_type}"
-    run_name = f"run_{timestamp_pipeline}_{hyperparams_str}"
+    OUTPUT_DIR = f"./runs/optuna_pipeline_{timestamp_pipeline}"
+    LOGS_DIR = f"{OUTPUT_DIR}/logs"
     
-    OUTPUT_DIR = f"./runs/{run_name}"
-    LOGS_DIR = f"./runs/{run_name}/logs"
-    print(f"📁 Pasta de saída mapeada: {OUTPUT_DIR}\n")
-    
-    t_inicio = time.time()
-    
-    # Carrega os pesos limpos do modelo (Evita sangramento de pesos entre as runs)
-    model = ViTForImageClassification.from_pretrained(
-        model_name, 
-        num_labels=2, 
-        ignore_mismatched_sizes=True 
-    )
-    
-    # Estratégia Dinâmica de Congelamento do Backbone
-    for param in model.vit.parameters():
-        param.requires_grad = False
-
-    NUM_TOTAL_BLOCKS = 12 
-    if unfreeze_blocks > 0:
-        blocos_para_descongelar = list(range(NUM_TOTAL_BLOCKS - unfreeze_blocks, NUM_TOTAL_BLOCKS))
-        print(f"🔓 [BACKBONE] Descongelando os {unfreeze_blocks} últimos blocos do Encoder: {blocos_para_descongelar}")
+    def model_init(trial=None):
+        model = ViTForImageClassification.from_pretrained(
+            model_name, num_labels=2, ignore_mismatched_sizes=True
+        )
         
-        cont_params = 0
-        for name, param in model.vit.named_parameters():
-            if any(f"layer.{b}." in name for b in blocos_para_descongelar):
-                param.requires_grad = True
-                cont_params += 1
-                
-        for name, param in model.vit.named_parameters():
-            if "layernorm" in name:
-                param.requires_grad = True
-        print(f"   -> 🟢 {cont_params} tensores liberados para treino no backbone.")
-    else:
-        print("🔒 [BACKBONE] Encoder 100% congelado (Feature Extraction pura).")
+        if trial is not None and hasattr(trial, "suggest_int"):
+            current_unfreeze = trial.suggest_int("unfreeze_blocks", 0, 4)
+        else:
+            current_unfreeze = training_args.unfreeze_blocks
 
-    for param in model.classifier.parameters():
-        param.requires_grad = True
-    print("🔧 [CLASSIFIER] Cabeça linear de classificação aberta.\n")
-    
+        for param in model.vit.parameters():
+            param.requires_grad = False
+
+        if current_unfreeze > 0:
+            NUM_TOTAL_BLOCKS = 12
+            blocos_para_descongelar = list(range(NUM_TOTAL_BLOCKS - current_unfreeze, NUM_TOTAL_BLOCKS))
+            print(f"🔓 [MODEL_INIT] Descongelando {current_unfreeze} blocos do Encoder: {blocos_para_descongelar}")
+            for name, param in model.vit.named_parameters():
+                if any(f"layers.{b}." in name for b in blocos_para_descongelar) or "layernorm" in name:
+                    param.requires_grad = True
+
+        for param in model.classifier.parameters():
+            param.requires_grad = True
+        return model
+
     def compute_metrics(p):
         predictions = np.argmax(p.predictions, axis=1)
-        references = p.label_ids
-        # Chama o motor universal de métricas direto do utils.py
-        return compute_core_metrics(y_true=references, y_pred=predictions)
+        return compute_core_metrics(y_true=p.label_ids, y_pred=predictions)
 
-    # Configuração dos Argumentos do Trainer
-    training_args = TrainingArguments(
+    training_args = CustomTrainingArguments(
         output_dir=OUTPUT_DIR,
-        per_device_train_batch_size=batch_size,     
+        per_device_train_batch_size=batch_size,
         per_device_eval_batch_size=batch_size,
-        eval_strategy="epoch",              
-        save_strategy="epoch",              
-        logging_strategy="epoch",                             
-        learning_rate=lr,                 
-        lr_scheduler_type=lr_scheduler,     
-        weight_decay=weight_decay,
-        num_train_epochs=epochs,                
-        fp16=True,                          
+        eval_strategy="epoch",
+        save_strategy="epoch",
+        logging_strategy="epoch",
+        learning_rate=5e-5, 
+        num_train_epochs=trial_epochs,
+        bf16=True,           
+        torch_compile=False,           
         load_best_model_at_end=True,
-        metric_for_best_model="f1_macro",   
+        metric_for_best_model="f1_macro",
         greater_is_better=True,
-        report_to="tensorboard",
-        logging_dir=LOGS_DIR,
-        disable_tqdm=True  
+        save_total_limit=1,
+        report_to="none",    
+        disable_tqdm=True,
+        dataloader_num_workers=4,
+        dataloader_pin_memory=True,
     )
+
+    best_epoch_tracker = BestEpochTrackerCallback()
+    trial_lifecycle_logger = TrialLifecycleLoggerCallback(global_output_dir=OUTPUT_DIR)
+    trial_es_callback = EarlyStoppingCallback(early_stopping_patience=trial_early_stopping)
 
     trainer = CustomLossTrainer(
-        model=model,
+        model_init=model_init,
         args=training_args,
-        loss_type=loss_type,
-        alpha_focal=alpha_focal,
-        gamma_focal=gamma_focal,
-        label_smoothing=label_smoothing,
         train_dataset=prepared_ds["train"],
         eval_dataset=prepared_ds["validation"] if "validation" in prepared_ds else prepared_ds["test"],
-        processing_class=processor,          
+        processing_class=processor,
         data_collator=collate_fn,
         compute_metrics=compute_metrics,
-        callbacks=[
-            EarlyStoppingCallback(early_stopping_patience=early_stopping_patience),
-            VisualLogCallback()  
-        ]
+        callbacks=[trial_es_callback, best_epoch_tracker, trial_lifecycle_logger]
     )
 
-    # Execução do Treinamento
-    print("🔥 Iniciando treinamento...")
-    trainer.train()
+    def optuna_hp_space(trial):
+        hp = {
+            "unfreeze_blocks": trial.suggest_int("unfreeze_blocks", 0, 4),
+            "learning_rate": trial.suggest_float("learning_rate", 3e-5, 1e-4, log=True),
+            "weight_decay": 5e-2,
+            # 🌟 Modificado de "weighted_ce" para "ce", espelhando simetricamente o comportamento do YOLO
+            "loss_type": trial.suggest_categorical("loss_type", ["focal", "ce"]),
+        }
+        if hp["loss_type"] == "focal":
+            hp["alpha_focal"] = trial.suggest_float("alpha_focal", 0.50, 0.85)
+            hp["gamma_focal"] = trial.suggest_float("gamma_focal", 1.0, 2.0)
+        return hp
 
-    # Extração e Salvamento da Curva de Loss Alinhada por Época
-    print("\n📉 Gerando gráfico Treino vs Validação...")
-    log_history = trainer.state.log_history
+    print(f"🔥 Ativando Busca de Hiperparâmetros ({n_trials} Trials de até {trial_epochs} épocas)...")
+    best_run = trainer.hyperparameter_search(
+        direction="maximize",
+        backend="optuna",
+        hp_space=optuna_hp_space,
+        n_trials=n_trials
+    )
+
+    # ==============================================================================
+    # FASE DEFINITIVA: TREINAMENTO LONGO DE CONVERGÊNCIA MÁXIMA
+    # ==============================================================================
+    print("\n🏆 BUSCA CONCLUÍDA. MELHORES HIPERPARÂMETROS EXTRAÍDOS:")
+    print(json.dumps(best_run.hyperparameters, indent=4))
+    print("\n⚡ Iniciando Treinamento Definitivo de Longo Prazo...")
+    
+    for k, v in best_run.hyperparameters.items():
+        setattr(training_args, k, v)
+        
+    training_args.num_train_epochs = epochs 
+    training_args.report_to = ["tensorboard"]
+    training_args.logging_dir = LOGS_DIR
+    
+    final_es_callback = EarlyStoppingCallback(early_stopping_patience=early_stopping_payout)
+
+    final_trainer = CustomLossTrainer(
+        model=model_init(),
+        args=training_args,
+        train_dataset=prepared_ds["train"],
+        eval_dataset=prepared_ds["validation"] if "validation" in prepared_ds else prepared_ds["test"],
+        processing_class=processor,
+        data_collator=collate_fn,
+        compute_metrics=compute_metrics,
+        callbacks=[final_es_callback, VisualLogCallback(), best_epoch_tracker]
+    )
+
+    final_trainer.train()
+
+    # ==============================================================================
+    # EXTRAÇÃO E EXTRAVASÃO DE CURVAS GRÁFICAS (LOSS E F1-MACRO HISTÓRICO)
+    # ==============================================================================
+    log_history = final_trainer.state.log_history
     train_steps, train_losses = [], []
     val_steps, val_losses = [], []
+    val_f1_steps, val_f1_scores = [], []
 
     for log in log_history:
         if "loss" in log and "eval_loss" not in log:
@@ -157,57 +258,38 @@ def run_training(data_dir="../../dataset_yolo_res224",
         elif "eval_loss" in log:
             val_steps.append(log["step"])
             val_losses.append(log["eval_loss"])
+        
+        if "eval_f1_macro" in log:
+            val_f1_steps.append(log["step"])
+            val_f1_scores.append(log["eval_f1_macro"])
 
-    if len(train_losses) > 0 and len(val_losses) > 0:
+    if train_losses and val_losses:
         plt.figure(figsize=(10, 6))
         plt.plot(train_steps, train_losses, label="Loss de Treino", color="#1f77b4", alpha=0.6, linewidth=2)
-        plt.plot(val_steps, val_losses, label="Loss de Validação", color="#d62728", marker="o", markersize=6, linewidth=2)
+        plt.plot(val_steps, val_losses, label="Loss de Validação", color="#d62728", marker="o", markersize=5, linewidth=2)
         plt.xlabel("Iterações (Steps)", fontsize=12)
         plt.ylabel("Valor da Loss", fontsize=12)
-        plt.title(f"Curva de Aprendizado - Treino vs Validação ({loss_type.upper()}) | Unfreeze: {unfreeze_blocks}", fontsize=14, fontweight="bold")
+        plt.title("Curva de Aprendizado Definitiva - Loss", fontsize=14, fontweight="bold")
         plt.legend(fontsize=11)
         plt.grid(True, linestyle="--", alpha=0.5)
-        loss_curve_path = os.path.join(OUTPUT_DIR, "loss_curve.png")
-        plt.savefig(loss_curve_path, bbox_inches="tight", dpi=300)
+        plt.savefig(os.path.join(OUTPUT_DIR, "loss_curve.png"), bbox_inches="tight", dpi=300)
         plt.close()
 
-    # Avaliação Definitiva no Conjunto de Teste (Utilizando o Melhor Checkpoint restaurado)
-    print("🎯 Avaliando o melhor checkpoint no split de teste...")
-    predictions_output = trainer.predict(prepared_ds["test"])
-    logits = predictions_output.predictions
-    references = predictions_output.label_ids
-    predictions = np.argmax(logits, axis=1)
+    if val_f1_scores:
+        plt.figure(figsize=(10, 6))
+        plt.plot(val_f1_steps, val_f1_scores, label="F1-Macro (Validação)", color="#2ca02c", marker="s", markersize=5, linewidth=2)
+        plt.xlabel("Iterações (Steps)", fontsize=12)
+        plt.ylabel("Score F1-Macro", fontsize=12)
+        plt.title("Evolução Histórica do F1-Macro de Validação", fontsize=14, fontweight="bold")
+        plt.legend(fontsize=11)
+        plt.grid(True, linestyle="--", alpha=0.5)
+        plt.savefig(os.path.join(OUTPUT_DIR, "f1_macro_curve.png"), bbox_inches="tight", dpi=300)
+        plt.close()
 
-    # 🌟 EXTRAÇÃO UNIFORME VIA UTILS.PY (Garante o mesmo critério científico das outras redes)
-    test_res = compute_core_metrics(y_true=references, y_pred=predictions)
-    f1_macro = test_res["f1_macro"]
-
-    test_metrics_json = {
-        "f1_macro": test_res["f1_macro"],
-        "accuracy": test_res["accuracy"],
-        "precision_class_0": test_res["sfw_precision"],
-        "precision_class_1": test_res["nsfw_precision"],
-        "recall_class_0": test_res["sfw_recall"],
-        "recall_class_1": test_res["nsfw_recall"]
-    }
-
-    json_path = os.path.join(OUTPUT_DIR, "test_metrics.json")
-    with open(json_path, "w") as f:
-        json.dump(test_metrics_json, f, indent=4)
-
-    # Renderização Gráfica da Matriz de Confusão
-    cm = confusion_matrix(references, predictions, labels=[0, 1])
-    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=["SFW (0)", "NSFW (1)"])
-    fig, ax = plt.subplots(figsize=(6, 6))
-    disp.plot(ax=ax, cmap="Blues", values_format="d")
-    plt.title(f"Matriz de Confusão - Unfreeze: {unfreeze_blocks} ({loss_type.upper()})")
-    cm_path = os.path.join(OUTPUT_DIR, "confusion_matrix.png")
-    plt.savefig(cm_path, bbox_inches="tight", dpi=300)
-    plt.close()
-
-    # Salva Pesos Finais do Melhor Modelo para Inferência
-    EXEC_BEST_DIR = os.path.join(OUTPUT_DIR, "best_model")
-    trainer.save_model(EXEC_BEST_DIR)
+    best_ep = best_epoch_tracker.best_epoch
+    EXEC_BEST_DIR = os.path.join(OUTPUT_DIR, f"best_f1_ep{best_ep}")
+    final_trainer.save_model(EXEC_BEST_DIR)
     processor.save_pretrained(EXEC_BEST_DIR)
     
-    return OUTPUT_DIR, f1_macro
+    print(f"\n🎉 Treinamento Concluído com Sucesso! Pesos definitivos em: '{EXEC_BEST_DIR}'")
+    return OUTPUT_DIR, EXEC_BEST_DIR

@@ -1,138 +1,51 @@
 # main.py
 
 import os
-import time
-import torch
+import sys
+
+# Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 from train import run_training
+from test import run_test_evaluation
 
-
-MODEL_NAME              = "AdamCodd/vit-base-nsfw-detector"
-DATA_DIR_DEFAULT        = "../../dataset_yolo_res224"
-EPOCHS                  = 200
-BATCH_SIZE_DEFAULT      = 32
-LR_DEFAULT              = 5e-5
-WEIGHT_DECAY            = 1e-2
-LR_SCHEDULER            = "cosine"      
-EARLY_STOPPING_PATIENCE = 40
-LABEL_SMOOTHING         = 0.0     
-
-
-EXPERIMENTOS = [
-    {
-        "unfreeze": 0, 
-        "batch": 32, 
-        "lr": 5e-5, 
-        "loss_type": "ce", 
-        "descricao": "Teste CrossEntropy Weighted (uf = 0)"
-    },
-
-    {
-        "unfreeze": 2, 
-        "batch": 32, 
-        "lr": 5e-5, 
-        "loss_type": "ce", 
-        "descricao": "Teste CrossEntropy Weighted (uf = 2)"
-    },
-
-    {
-        "unfreeze": 0, 
-        "batch": 32, 
-        "lr": 5e-5, 
-        "loss_type": "focal",
-        "alpha_focal": 0.80,
-        "gamma_focal": 1,
-        "descricao": "Focal Loss (uf = 0)"
-    },
-
-    {
-        "unfreeze": 2, 
-        "batch": 32, 
-        "lr": 5e-5, 
-        "loss_type": "focal",
-        "alpha_focal": 0.80, # Fallback neutro
-        "gamma_focal": 1,
-        "descricao": "Focal Loss (uf = 2)"
-    }
-]
+MODEL_NAME = "AdamCodd/vit-base-nsfw-detector"
+DATA_DIR_DEFAULT = "../../dataset_vitb_res384"
 
 if __name__ == "__main__":
     print("============================================================")
-    print("🤖 PIPELINE ViT EM LOTE ATIVADO (SÓ F1-MACRO CONTA)")
-    print(f"📋 Total de experimentos agendados: {len(EXPERIMENTOS)}")
+    print("🤖 PIPELINE INTEGRADO: OPTUNA -> TREINO LONGO -> TESTE VISUAL")
     print("============================================================")
     
-    historico_runs = []
+    if not os.path.exists(DATA_DIR_DEFAULT):
+        print(f"❌ Caminho do Dataset ({DATA_DIR_DEFAULT}) não encontrado. Abortando.")
+        exit(1)
+        
+    # O seu train.py executa e devolve os caminhos exatos das pastas criadas
+    pasta_da_run, pasta_do_melhor_modelo = run_training(
+        data_dir=DATA_DIR_DEFAULT,
+        model_name=MODEL_NAME,
+        
+        epochs=150,                  # Máximo de épocas do modelo campeão
+        early_stopping_payout=40,    # Paciência do modelo campeão
+        
+        trial_epochs=20,             # Limite de cada tentativa do Optuna
+        trial_early_stopping=5,     # Paciência curta do Optuna
+        
+        unfreeze_blocks=2,           # Blocos abertos no backbone do ViT
+        n_trials=10                  # Quantidade de testes bayesianos
+    )
     
-    for idx, exp in enumerate(EXPERIMENTOS, start=1):
-        unfreeze    = exp["unfreeze"]
-        batch       = exp.get("batch", BATCH_SIZE_DEFAULT)
-        lr          = exp.get("lr", LR_DEFAULT)
-        loss_type   = exp.get("loss_type", "focal")
-        alpha_focal = exp.get("alpha_focal", 0.80)
-        gamma_focal = exp.get("gamma_focal", 2.0)
-        descricao   = exp["descricao"]
-        
-        loss_details = f"{loss_type.upper()} (a={alpha_focal}, g={gamma_focal})" if loss_type == "focal" else "WEIGHTED CE"
-        print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] -> {descricao}")
-        print(f"   ➔ LOSS:     {loss_details}")
-        print(f"   ➔ LR:       {lr:.2e} | BATCH: {batch} | UNFREEZE: {unfreeze}")
-        print("-" * 60)
-        
-        if not os.path.exists(DATA_DIR_DEFAULT):
-            print(f"❌ Dataset {DATA_DIR_DEFAULT} não encontrado. Pulando.")
-            continue
-            
-        t_inicio = time.time()
-        
-        try:
-            # Despacha as configurações da rodada diretamente para o train.py
-            pasta_output_run, f1_macro_final = run_training(
-                data_dir=DATA_DIR_DEFAULT,
-                model_name=MODEL_NAME,
-                epochs=EPOCHS,
-                batch_size=batch,
-                lr=lr,
-                weight_decay=WEIGHT_DECAY,
-                lr_scheduler=LR_SCHEDULER,
-                loss_type=loss_type,
-                label_smoothing=LABEL_SMOOTHING,
-                alpha_focal=alpha_focal,
-                gamma_focal=gamma_focal,
-                early_stopping_patience=EARLY_STOPPING_PATIENCE,
-                unfreeze_blocks=unfreeze
-            )
-            
-            duracao = (time.time() - t_inicio) / 60
-            historico_runs.append({
-                "status": "Sucesso ✅",
-                "config": f"UNFREEZE={unfreeze} | LOSS={loss_type.upper()} | BS={batch}",
-                "path": pasta_output_run,
-                "tempo": f"{duracao:.1f} min",
-                "f1_macro": f1_macro_final
-            })
-            
-        except Exception as e:
-            print(f"\n💥 [ERRO NO EXPERIMENTO]: {e}")
-            historico_runs.append({
-                "status": f"Erro ❌ ({type(e).__name__})",
-                "config": f"UNFREEZE={unfreeze} | LOSS={loss_type.upper()}",
-                "path": "N/A",
-                "tempo": "N/A",
-                "f1_macro": 0.0
-            })
-            torch.cuda.empty_cache()
-            continue
-            
-        print("\n" + "="*70 + "\n")
 
-    # ============================================================
-    # RELATÓRIO CONSOLIDADO DO PIPELINE (SAÍDA SSH)
-    # ============================================================
+    # Conectamos as saídas do treino diretamente na entrada do teste
+    f1_macro_teste = run_test_evaluation(
+        model_path=pasta_do_melhor_modelo,  # Carrega os pesos salvos em 'best_f1_ep{N}'
+        output_dir=pasta_da_run,            # Salva os PNGs e relatórios dentro da pasta da run
+        data_dir=DATA_DIR_DEFAULT
+    )
+    
     print("\n" + "=" * 80)
-    print("🏁 RESUMO FINAL DO PIPELINE VIT (COMPARAÇÃO EM LOTE):")
-    print("=" * 80)
-    for run in historico_runs:
-        print(f"🔹 {run['config']} -> {run['status']} | Tempo: {run['tempo']} | Test F1-Macro: {run['f1_macro']:.4f}")
-        if run['path'] != "N/A":
-            print(f"    └── Resultados em: {run['path']}")
+    print("🏁 PIPELINE CONCLUÍDO COM SUCESSO!")
+    print(f"📸 Imagens preditas salvas em: {pasta_da_run}/predicted_images/")
+    print(f"📊 F1-Macro Final no Conjunto de Teste: {f1_macro_teste:.4f}")
     print("=" * 80)

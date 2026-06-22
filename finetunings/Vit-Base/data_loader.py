@@ -3,6 +3,7 @@ import numpy as np
 import torch
 from datasets import load_dataset
 
+
 def get_prepared_dataset(data_dir, processor):
     print("📂 Carregando árvore de diretórios do dataset...")
     dataset = load_dataset("imagefolder", data_dir=data_dir)
@@ -15,10 +16,16 @@ def get_prepared_dataset(data_dir, processor):
 
     print("📦 Pré-processando as imagens para o formato do ViT no cache local...")
     prepared_ds = dataset.map(process_images_batch, batched=True, remove_columns=['image'])
+
+    # Elimina a deserialização Arrow→numpy→tensor a cada acesso no collate_fn.
+    prepared_ds.set_format(type="torch", columns=["pixel_values", "label"])
+
     return prepared_ds
 
+
 def collate_fn(batch):
+    # Antes: torch.tensor(np.array([...])) = deserialização Arrow + alocação numpy + cópia para tensor.
     return {
-        'pixel_values': torch.tensor(np.array([x['pixel_values'] for x in batch])),
-        'labels': torch.tensor([x['label'] for x in batch])
+        'pixel_values': torch.stack([x['pixel_values'] for x in batch]),
+        'labels': torch.stack([x['label'] for x in batch])
     }

@@ -1,6 +1,10 @@
 # main.py
-
 import os
+import sys
+
+# Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 import time
 from datetime import datetime
 from train import run_training
@@ -9,7 +13,7 @@ from train import run_training
 # CONFIGURAÇÕES PADRÃO (VALORES DE FALLBACK)
 # ============================================================
 MODELO_BASE     = "../../yolo26x-cls.pt"
-EPOCHS          = 100
+EPOCHS          = 150
 WARMUP_EPOCHS   = 5
 OPTIMIZER       = "AdamW"
 LR0_DEFAULT     = 3e-5        # Fallback se não definido no experimento
@@ -36,9 +40,7 @@ EXPERIMENTOS = [
         "freeze": 2, 
         "batch": 64, 
         "lr0": 5e-5, 
-        "loss_type": "ce",
-        "alpha_focal": 0.25, # Não afeta o modo 'ce', mas mantém estruturado
-        "gamma_focal": 2.0
+        "loss_type": "ce"
     }
 ]
 
