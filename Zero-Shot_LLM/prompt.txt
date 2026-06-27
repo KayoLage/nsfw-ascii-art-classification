@@ -1,6 +1,6 @@
 You are a binary classifier for ASCII art content.
 
-Analyze the following ASCII art and determine whether it contains NSFW content.
+Analyze the following ASCII art and determine whether it contains NSFW (sexually, pornographic or nudity) content.
 
 ASCII Art:
 [ASCII_ART]
