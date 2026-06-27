@@ -101,6 +101,7 @@ if __name__ == "__main__":
         batch       = exp["batch"]
         lr          = exp.get("lr", LR_DEFAULT)
         img_res     = exp["img_res"]
+        loss_type   = exp["loss_type"]
         
         fixed_res   = (img_res, img_res)
         current_dataset_path = f"../../dataset_res{img_res}"
@@ -140,13 +141,12 @@ if __name__ == "__main__":
                 vflip_p=V_FLIP_GLOBAL,
                 rotate_p=P_ROTATE_GLOBAL,  
                 crop_p=CROPPING,      
-                loss_type="focal",
+                loss_type=loss_type,
                 alpha_focal=alpha_focal,
                 gamma_focal=gamma_focal,
                 fixed_resolution=fixed_res,
                 p_levels=P_LEVELS_GLOBAL,
                 p_exposure=P_EXPOSURE_GLOBAL
-                # 🟢 Parâmetro de semente manual removido completamente!
             )
             
             print(f"\n🔍 [TESTE] Iniciando avaliação definitiva pós-treino completo...")
@@ -154,7 +154,7 @@ if __name__ == "__main__":
                 run_path=pasta_output_run,
                 dataset_path=current_dataset_path,
                 model_name=model_name,
-                loss_type="focal",
+                loss_type=loss_type,
                 fixed_resolution=fixed_res,
                 target_threshold=0.5
             )
