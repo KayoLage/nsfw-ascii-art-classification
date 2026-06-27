@@ -1,11 +1,16 @@
 # create_img_data.py
 import os
-import random
+import sys
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 import urllib.request
-import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 from tqdm import tqdm
+from sklearn.model_selection import train_test_split
+
+from set_global_seed import set_global_seed, SEED_GLOBAL
 
 # ==============================================================================
 # CONFIGURAÇÕES DE PATH E DIMENSÕES
@@ -15,23 +20,15 @@ URL_FONTE = "http://ftp.riken.jp/GNU/unifont/unifont-15.0.04/unifont-15.0.04.ttf
 RESOLUCAO = 224
 
 data_path = ".././data/dataset_kappa_final.csv"
-base_output_dir = f"../dataset_res{RESOLUCAO}"
+base_output_dir = f"../dataset2_res{RESOLUCAO}"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
-coluna_id = "id"  # Configuração da coluna de ID original do CSV
+coluna_id = "id"
 
 
 # ==========================================
-# FUNÇÃO DE REPRODUTIBILIDADE
-# ==========================================
-def set_seed(seed=42):
-    random.seed(seed)
-    np.random.seed(seed)
-
-
-# ==========================================
-# SUA FUNÇÃO DE RENDERIZAÇÃO NÍTIDA (UNIFONT)
+# RENDERIZAÇÃO NÍTIDA (UNIFONT)
 # ==========================================
 def text_to_img_proporcional(texto, tamanho_fonte=16):
     linhas = str(texto).splitlines()
@@ -42,14 +39,10 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
         print(f"Erro: Fonte '{FONTE_PATH}' não encontrada no diretório.")
         return None
 
-    # 1. Obtém as métricas verticais oficiais da fonte (ascent + descent)
     ascent, descent = fonte.getmetrics()
     altura_real_linha = ascent + descent
-
-    # 2. Obtém a largura da célula monoespaçada usando um caractere comum qualquer
     largura_char = int(fonte.getlength("A"))
 
-    # 3. Calcula as dimensões finais com base na contagem de caracteres e linhas
     largura_max_chars = max(len(linha) for linha in linhas) if linhas else 0
     largura_img = largura_max_chars * largura_char
     altura_img = len(linhas) * altura_real_linha
@@ -57,11 +50,9 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
     if largura_img == 0 or altura_img == 0:
         return Image.new("L", (RESOLUCAO, RESOLUCAO), color=0)
 
-    # 4. Cria a tela com o tamanho exato calculado
     imagem = Image.new("L", (largura_img, altura_img), color=0)
     draw = ImageDraw.Draw(imagem)
 
-    # 5. Renderiza cada linha no grid homogêneo
     for y, line in enumerate(linhas):
         draw.text((0, y * altura_real_linha), line, font=fonte, fill=255)
 
@@ -69,22 +60,16 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
 
 
 # ==========================================
-# INTERCEPTOR CIENTÍFICO: LETTERBOXING
+# LETTERBOXING ISOTRÓPICO
 # ==========================================
 def apply_letterbox(img_proporcional, target_size=224):
-    """
-    Redimensiona a imagem preservando o Aspect Ratio original (Isotrópico)
-    e preenche as bordas restantes com fundo preto (Zero Padding).
-    """
     w_orig, h_orig = img_proporcional.size
-    
     scale = min(target_size / w_orig, target_size / h_orig)
     
     w_new = int(w_orig * scale)
     h_new = int(h_orig * scale)
     
     img_resized = img_proporcional.resize((w_new, h_new), Image.Resampling.LANCZOS)
-    
     img_rgb = img_resized.convert("RGB")
     canvas_final = Image.new("RGB", (target_size, target_size), color=(0, 0, 0))
     
@@ -96,9 +81,9 @@ def apply_letterbox(img_proporcional, target_size=224):
 
 
 # ==========================================
-# FUNÇÃO PARA CRIAR O SPLIT E SALVAR AS IMAGENS
+# PIPELINE DE PREPARAÇÃO SINCRONIZADO
 # ==========================================
-def pipeline_preparacao_yolo():
+def pipeline_preparacao_yolo(seed=SEED_GLOBAL):
     print("Carregando o dataset original...")
     df = pd.read_csv(data_path)
     print(f"Total de registros carregados: {len(df)}")
@@ -109,27 +94,32 @@ def pipeline_preparacao_yolo():
 
     # Mapeamento binário de classes
     df[coluna_classe] = df[coluna_classe].apply(lambda x: 1 if x > 1 else x)
+    df = df.dropna(subset=[coluna_texto, coluna_classe, coluna_id])
 
-    train_list, val_list, test_list = [], [], []
+    # Divisão em cascata rigorosamente idêntica ao create_txt_data
+    train_df, temp_df = train_test_split(
+        df, 
+        test_size=(0.1 + 0.2), 
+        random_state=seed, 
+        stratify=df[coluna_classe]
+    )
+    
+    relative_test_ratio = 0.1 / (0.1 + 0.2)
+    val_df, test_df = train_test_split(
+        temp_df, 
+        test_size=relative_test_ratio, 
+        random_state=seed, 
+        stratify=temp_df[coluna_classe]
+    )
 
-    for classe, grupo in df.groupby(coluna_classe):
-        grupo_shuffled = grupo.sample(frac=1, random_state=42).reset_index(drop=True)
-        n = len(grupo_shuffled)
-        n_train = int(n * 0.70)
-        n_val = int(n * 0.20)
+    train_df = train_df.copy()
+    train_df["split"] = "train"
+    val_df = val_df.copy()
+    val_df["split"] = "val"
+    test_df = test_df.copy()
+    test_df["split"] = "test"
 
-        train_list.append(grupo_shuffled.iloc[:n_train])
-        val_list.append(grupo_shuffled.iloc[n_train : n_train + n_val])
-        test_list.append(grupo_shuffled.iloc[n_train + n_val :])
-
-    df_train = pd.concat(train_list)
-    df_train["split"] = "train"
-    df_val = pd.concat(val_list)
-    df_val["split"] = "val"
-    df_test = pd.concat(test_list)
-    df_test["split"] = "test"
-
-    df_final = pd.concat([df_train, df_val, df_test]).reset_index(drop=True)
+    df_final = pd.concat([train_df, val_df, test_df]).reset_index(drop=True)
 
     splits = ["train", "val", "test"]
     classes = ["0", "1"]
@@ -140,7 +130,6 @@ def pipeline_preparacao_yolo():
     print("\nIniciando renderização isotrópica (Letterbox) e distribuição nas pastas...")
     caminhos_imagens = []
 
-    # Laço com tqdm mapeando as pastas com base no ID original formatado
     for idx, row in tqdm(df_final.iterrows(), total=len(df_final), desc="[YOLO] Renderizando Imagens"):
         img_pure = text_to_img_proporcional(row[coluna_texto], tamanho_fonte=16)
 
@@ -153,7 +142,6 @@ def pipeline_preparacao_yolo():
         split_atual = row["split"]
         classe_atual = str(row[coluna_classe])
         
-        # ALTERAÇÃO: Extrai o ID real da linha do dataframe e formata com zeros à esquerda
         id_real = int(row[coluna_id])
         nome_arquivo = f"img_{id_real:04d}.png"
 
@@ -162,18 +150,12 @@ def pipeline_preparacao_yolo():
         caminhos_imagens.append(caminho_salvamento)
 
     df_final["caminho_imagem"] = caminhos_imagens
-
-    # Descomente se quiser salvar mapeamento
-    #df_final.to_csv("mapeamento_final_yolo_splits.csv", index=False)
-    
-    print("\n" + "=" * 50 + "\n🚀 Pipeline Executado!\n" + "=" * 50)
+    print("\n" + "=" * 50 + "\n🚀 Pipeline Executado com Sucesso Sincronizado!\n" + "=" * 50)
 
 
 if __name__ == "__main__":
-    # Garante reprodutibilidade
-    set_seed(42)
+    set_global_seed(absolute_determinism=False)
     
-    # Executa o download da fonte caso não exista no diretório superior
     if not os.path.exists(FONTE_PATH):
         print(f"Baixando a fonte GNU Unifont ({FONTE_PATH})...")
         try:
@@ -186,4 +168,4 @@ if __name__ == "__main__":
             print(f"Erro ao baixar automaticamente: {e}")
             print("Por favor, baixe o arquivo manualmente e coloque nesta pasta.")
             
-    pipeline_preparacao_yolo()
+    pipeline_preparacao_yolo(seed=SEED_GLOBAL)

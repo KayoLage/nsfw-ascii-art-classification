@@ -16,17 +16,16 @@ from sklearn.metrics import confusion_matrix
 from data_loader import ASCIIDataLoader
 from utils import compute_core_metrics, plot_standard_confusion_matrix
 
-def set_seed(seed=42):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+from set_global_seed import set_global_seed
+
 
 # =========================================================================
 # 📊 AVALIAÇÃO CEGA NO TESTE (LIMIAR FIXO 0.5)
 # =========================================================================
 def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resolution=None, target_threshold=0.5):
+    
+    set_global_seed()
+    
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint_path = os.path.join(run_path, f"best_model_{model_name}.pth")
 

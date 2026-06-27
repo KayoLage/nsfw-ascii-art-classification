@@ -11,7 +11,12 @@ from tqdm import tqdm
 from data_loader import TokenDataLoader
 from utils import compute_core_metrics, plot_standard_confusion_matrix
 
+from set_global_seed import set_global_seed
+
 def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequence_length=4096):
+    
+    set_global_seed()
+    
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     MODEL_NAME = "longformer-base"
     HF_PATH = "allenai/longformer-base-4096"

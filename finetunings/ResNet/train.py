@@ -1,6 +1,7 @@
-# train.py
+# ResNet/train.py
 
 import os
+import sys
 import json
 import random
 from pathlib import Path
@@ -20,18 +21,13 @@ from torch.amp import autocast
 from data_loader import ASCIIDataLoader
 from utils import compute_core_metrics, FocalLoss
 
-def set_seed(seed=42):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+# Injeta os caminhos no topo para garantir herança nos subprocessos do DataLoader
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+from set_global_seed import set_global_seed, SEED_GLOBAL 
 
 def save_debug_batches(loader, output_dir, class_names, num_batches=3):
-    """
-    Intercepta os primeiros N batches do DataLoader e salva como imagens de grid
-    para inspeção e validação visual das aumentações (estilo Ultralytics).
-    """
     print(f"\n📸 [DEBUG AUGS] Gerando visualização dos primeiros {num_batches} batches de treino...")
     
     for batch_idx, (images, labels) in enumerate(loader):
@@ -231,9 +227,8 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
                  translate=0.1, scale=0.15, p_erase=0.2, 
                  hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20),
                  loss_type="focal", alpha_focal=0.80, gamma_focal=2.0,
-                 fixed_resolution=None):
+                 fixed_resolution=None, p_levels=0.30, p_exposure=0.30):
 
-    # 🟢 MATE DO DICIONÁRIO: Coleta os parâmetros exatamente como entraram na assinatura
     hyperparameters = {
         "dataset_path": dataset_path,
         "model_name": model_name,
@@ -253,21 +248,28 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         "vflip_p": vflip_p,
         "rotate_p": rotate_p,
         "crop_p": crop_p,
+        "p_levels": p_levels,
         "loss_type": loss_type,
         "alpha_focal": alpha_focal,
         "gamma_focal": gamma_focal,
-        "fixed_resolution": fixed_resolution
+        "fixed_resolution": fixed_resolution,
+        "p_exposure": p_exposure,
+        "seed": SEED_GLOBAL
     }
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    set_seed(42)
+    
+    set_global_seed()
 
     factory = ASCIIDataLoader(
         data_dir=dataset_path, batch_size=batch_size, num_workers=4, 
         dynamic_jitter=dynamic_jitter, translate=translate, scale=scale, p_erase=p_erase,
         hflip_p=hflip_p, vflip_p=vflip_p, rotate_p=rotate_p, crop_p=crop_p,
-        fixed_resolution=fixed_resolution
+        fixed_resolution=fixed_resolution,
+        p_levels=p_levels,
+        p_exposure=p_exposure
     )
+    
     train_loader, train_classes = factory.get_loader('train')
     val_loader, _ = factory.get_loader('val')
     num_classes = len(train_classes)
@@ -279,30 +281,18 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         pos_fix += f"_a{alpha_focal}_g{gamma_focal}"
     if label_smoothing != 0:
         pos_fix += f"_lbSmooth{label_smoothing}"
-        
-    if rotate_p > 0:
-        pos_fix += f"_rot90_p{rotate_p}"
-        
+
     p_crop = crop_p[0] if isinstance(crop_p, (tuple, list)) else crop_p
-    if p_crop > 0:
-        pos_fix += f"_crop_p{p_crop}"
-        
-    if fixed_resolution is not None:
-        pos_fix += f"_fixedRes{fixed_resolution[0]}"
-    else:
-        pos_fix += "_smartDynamic"
-        
+
     experiment_dir = f"runs/{model_name}/run_{timestamp}_{pos_fix}"
     os.makedirs(experiment_dir, exist_ok=True)
     checkpoint_path = os.path.join(experiment_dir, f"best_model_{model_name}.pth")
 
-    # 🟢 SALVAMENTO DO JSON: Escreve os dados estruturados no arquivo train_hyperparameters.json
     json_path = os.path.join(experiment_dir, "train_hyperparameters.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(hyperparameters, f, indent=4, ensure_ascii=False)
     print(f"🟩 [CONFIG] Dicionário completo de hiperparâmetros e augs salvo em: {json_path}")
 
-    # Injeção do debug de aumentações gráficas
     save_debug_batches(loader=train_loader, output_dir=experiment_dir, class_names=train_classes, num_batches=3)
 
     model = models.get_model(model_name, weights="DEFAULT")
@@ -332,7 +322,8 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         print("📊 [LOSS] CROSS-ENTROPY PURA ATIVADA")
     
     warmup_scheduler = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs)
-    plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=ceil(patience/2))
+    ax_patience = ceil(patience/2)
+    plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=ax_patience) # inline overflow wrap fix
 
     writer = SummaryWriter(log_dir=experiment_dir)
     patience_counter = 0

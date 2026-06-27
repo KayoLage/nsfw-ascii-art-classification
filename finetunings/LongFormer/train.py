@@ -1,6 +1,7 @@
 # train.py
 
 import os
+import sys
 import json
 import time
 import warnings
@@ -15,17 +16,15 @@ from transformers import LongformerForSequenceClassification
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 
+# Mapeia as duas subpastas superiores para os subprocessos herdarem o caminho da raiz corretamente
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
 from data_loader import TokenDataLoader
 from utils import compute_core_metrics, FocalLoss
+from set_global_seed import set_global_seed, SEED_GLOBAL
 
 warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missing from font.*")
-
-def set_seed(seed=42):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
 
 def configure_encoder_freezing(model, unfreeze_layers):
     for param in model.parameters():
@@ -100,7 +99,7 @@ def validate(model, loader, criterion, device, epoch, writer):
     val_loss = running_loss / total_samples
     res = compute_core_metrics(y_true=all_targets, y_pred=all_predictions)
     f1_macro = res["f1_macro"]
-    recall_c1 = res["nsfw_recall"] # ➔ Extraindo o Recall da classe minoritária
+    recall_c1 = res["nsfw_recall"] 
     
     writer.add_scalar("Loss/Validation", val_loss, epoch)
     writer.add_scalar("Metrics/F1-Macro", f1_macro, epoch)
@@ -112,7 +111,24 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
                  loss_type="focal", alpha_focal=0.80, gamma_focal=2.0):
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    set_seed(42)
+
+    # Guardando o dicionário completo para salvar no JSON colhendo a constante SEED_GLOBAL
+    hyperparameters = {
+        "dataset_path": dataset_path,
+        "epochs": epochs,
+        "warmup_epochs": warmup_epochs,
+        "batch_size": batch_size,
+        "lr": lr,
+        "weight_decay": weight_decay,
+        "patience": patience,
+        "unfreeze_layers": unfreeze_layers,
+        "label_smoothing": label_smoothing,
+        "max_sequence_length": max_sequence_length,
+        "loss_type": loss_type,
+        "alpha_focal": alpha_focal,
+        "gamma_focal": gamma_focal,
+        "seed": SEED_GLOBAL  # 🟢 Capturado autonomamente do arquivo de configuração pai
+    }
 
     MODEL_NAME = "longformer-base"
     HF_PATH = "allenai/longformer-base-4096"
@@ -127,6 +143,9 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
     experiment_dir = f"runs/run_{timestamp}_{pos_fix}"
     os.makedirs(experiment_dir, exist_ok=True)
     checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
+
+    # Força o reset completo e determinístico de hardware antes de inicializar os loaders
+    set_global_seed()
 
     loader = TokenDataLoader(dataset_path, batch_size=batch_size, num_workers=4, max_length=max_sequence_length)
     train_loader, train_classes = loader.get_loader('train')
@@ -221,6 +240,11 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
         plt.tight_layout()
         plt.savefig(os.path.join(experiment_dir, "loss_training_validation.png"), dpi=150)
         plt.close()
+
+    json_path = os.path.join(experiment_dir, "train_hyperparameters.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(hyperparameters, f, indent=4, ensure_ascii=False)
+    print(f"🟩 [CONFIG] Dicionário completo de hiperparâmetros salvo em: {json_path}")
 
     writer.close()
     return experiment_dir

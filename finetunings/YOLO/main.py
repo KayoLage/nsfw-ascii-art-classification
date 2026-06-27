@@ -1,4 +1,4 @@
-# main.py
+# YOLO/main.py
 
 import os
 import sys
@@ -6,13 +6,19 @@ import time
 import torch
 from datetime import datetime
 
-# Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
+# 1. Garante que o Python encontre o data_augs e set_global_seed na raiz (2 níveis acima)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+# 2. Garante que encontre scripts na pasta pai (1 nível acima, se necessário)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-# Importa as referências do seu arquivo customizado para injetar as variáveis globais
+# 3. Garante o escopo da pasta local do ResNet
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
+
 from data_augs import AugmentedClassificationDataset 
 from train import run_training
 from test import run_evaluation
+from set_global_seed import set_global_seed
 
 # ============================================================ #
 # HIPERPARÂMETROS CONFIGURADOS COMO GLOBAIS / FIXOS
@@ -29,12 +35,14 @@ MOMENTUM        = 0.937
 LABEL_SMOOTHING = 0
 
 # ======= HIPERPARÂMETROS GLOBAIS DE AUMENTAÇÃO (AUGS) ======= #
-H_FLIP_GLOBAL    = 0.50
-V_FLIP_GLOBAL    = 0.50
-SCALE_GLOBAL     = 0.10
-CROPPING         = (0.5, 0.10)   # Tupla customizada: (probabilidade, intensidade)
-P_ERASING_GLOBAL = 0.20          # Ativando o nosso apagador binário customizado (P&B)
-P_ROTATE_GLOBAL  = 0.50          # Probabilidade global de rotação discreta de 90°
+H_FLIP_GLOBAL     = 0.50
+V_FLIP_GLOBAL     = 0.50
+SCALE_GLOBAL      = 0.10
+CROPPING          = (0.5, 0.10)
+P_ERASING_GLOBAL  = 0.20
+P_ROTATE_GLOBAL   = 0.50
+P_LEVELS_GLOBAL   = 0.30
+P_EXPOSURE_GLOBAL = 0.30
 # ============================================================= #
 
 # Grid focado unicamente na variação matemática da Loss
@@ -45,16 +53,7 @@ EXPERIMENTOS = [
         "freeze": 2,
         "batch": 32,
         "loss_type": "focal",
-        "alpha_focal": 0.20,
-        "gamma_focal": 2.0,
-    },
-    
-      {
-        "imgsz": 224,
-        "freeze": 2,
-        "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.25,
+        "alpha_focal": 0.6,
         "gamma_focal": 2.0,
     },
     
@@ -63,42 +62,34 @@ EXPERIMENTOS = [
         "freeze": 2,
         "batch": 32,
         "loss_type": "focal",
-        "alpha_focal": 0.60,
+        "alpha_focal": 0.7,
         "gamma_focal": 2.0,
     },
     
     {
         "imgsz": 224,
-        "freeze": 2,
+        "freeze": -1,
         "batch": 32,
         "loss_type": "focal",
         "alpha_focal": 0.80,
         "gamma_focal": 2.0,
     },
-     
-    {
-        "imgsz": 224,
-        "freeze": 2,
-        "batch": 32,
-        "loss_type": "ce",
-    },
     
     {
         "imgsz": 1024,
-        "freeze": 2,
-        "batch": 32,
-        "loss_type": "ce",
-    },
-    
-    {
-        "imgsz": 1024,
-        "freeze": None,
-        "batch": 32,
-        "loss_type": "ce",
+        "freeze": -1,
+        "batch": 16,
+        "loss_type": "focal",
+        "alpha_focal": 0.80,
+        "gamma_focal": 2.0,
     },
 ]
+ 
 
 if __name__ == "__main__":
+
+    # seta seed global
+    set_global_seed()
 
     historico_runs = []
 
@@ -112,10 +103,12 @@ if __name__ == "__main__":
         gamma_focal = exp.get("gamma_focal", 2.0)
 
         # Injeta com segurança as configurações globais de aumento no barramento estático do Dataset
-        AugmentedClassificationDataset.rotate_p  = P_ROTATE_GLOBAL
-        AugmentedClassificationDataset.crop_p    = CROPPING
-        AugmentedClassificationDataset.erasing_p = P_ERASING_GLOBAL
-
+        AugmentedClassificationDataset.rotate_p   = P_ROTATE_GLOBAL
+        AugmentedClassificationDataset.crop_p     = CROPPING
+        AugmentedClassificationDataset.erasing_p  = P_ERASING_GLOBAL
+        AugmentedClassificationDataset.levels_p   = P_LEVELS_GLOBAL
+        AugmentedClassificationDataset.exposure_p = P_EXPOSURE_GLOBAL
+        
         if loss_type == "focal":
             loss_details = f"FOCAL LOSS (alpha={alpha_focal}, gamma={gamma_focal})"
         elif loss_type == "weighted_ce":
@@ -126,7 +119,7 @@ if __name__ == "__main__":
         print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] CONFIG:")
         print(f"   ➔ LOSS: {loss_details}")
         print(f"   ➔ LR0: {lr0:.2e} | BATCH: {batch} | IMGSZ: {imgsz} | FREEZE: {freeze}")
-        print(f"   ➔ AUGS FIXAS: Rotate90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Erasing P&B p={P_ERASING_GLOBAL}")
+        print(f"   ➔ AUGS FIXAS: Rotate90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Levels p={P_LEVELS_GLOBAL} | Exposure p={P_EXPOSURE_GLOBAL} | Erasing P&B p={P_ERASING_GLOBAL}")
         print("-" * 60)
 
         DATASET_RAIZ = f"../../dataset_res{imgsz}"
@@ -164,7 +157,10 @@ if __name__ == "__main__":
                 scale=SCALE_GLOBAL,
                 rotate_p=P_ROTATE_GLOBAL,
                 crop_p=CROPPING,
-                erasing_p=P_ERASING_GLOBAL
+                erasing_p=P_ERASING_GLOBAL,
+                levels_p=P_LEVELS_GLOBAL,
+                exposure_p=P_EXPOSURE_GLOBAL
+                # 🟢 Parâmetro 'seed' removido por completo!
             )
 
             # ======================================================== #
@@ -184,7 +180,7 @@ if __name__ == "__main__":
 
             historico_runs.append({
                 "status": "Sucesso ✅",
-                "config": f"LOSS={loss_type.upper()} | IMGSZ={imgsz} (Augs Globais Ativas)",
+                "config": f"LOSS={loss_type.upper()} | IMGSZ={imgsz}",
                 "path": pasta_output_run,
                 "tempo": f"{duracao:.1f} min"
             })

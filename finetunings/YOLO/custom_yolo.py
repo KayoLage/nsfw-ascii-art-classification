@@ -8,8 +8,6 @@ import torch.nn.functional as F
 
 from ultralytics.utils import LOGGER
 from ultralytics.models.yolo.classify import ClassificationTrainer, ClassificationValidator
-
-# Importação das suas funções e classes utilitárias
 from utils import compute_core_metrics, FocalLoss, calculate_dataset_class_weights
 
 # ==============================================================================
@@ -42,13 +40,14 @@ class CustomClassificationValidator(ClassificationValidator):
 
         if self.trainer is not None:
             with torch.no_grad():
-                logits_reais = torch.log(preds + 1e-8) if not self.trainer.model.training else preds
-                targets = batch["cls"].to(logits_reais.device)
-                current_loss = self.trainer.criterion(logits_reais, targets)
+                # 🟢 self.trainer.criterion agora usa a MESMA assinatura que o
+                # model.criterion usa internamente: (preds, batch_dict) -> (loss, loss_detach)
+                current_loss, _ = self.trainer.criterion(preds, batch)
                 self.epoch_loss_values.append(current_loss.item())
 
         targets_np = batch["cls"].cpu().view(-1).numpy()
-        predictions = preds.argmax(dim=1).cpu().numpy() if isinstance(preds, torch.Tensor) else [int(p.probs.top1) for p in preds]
+        logits_capsula = preds[1] if isinstance(preds, (list, tuple)) else preds
+        predictions = logits_capsula.argmax(dim=1).cpu().numpy() if isinstance(logits_capsula, torch.Tensor) else [int(p.probs.top1) for p in preds]
 
         self.all_true.extend(targets_np)
         self.all_pred.extend(predictions)
@@ -94,26 +93,64 @@ class CustomClassificationValidator(ClassificationValidator):
 # 2. MOTOR MATEMÁTICO DA LOSS CUSTOMIZADA
 # ==============================================================================
 class CustomYoloLoss(torch.nn.Module):
-    def __init__(self, trainer):
+    """
+    Este objeto NÃO guarda mais referência ao trainer.
+
+    Motivo: este criterion vai morar dentro de `model.criterion` (não mais
+    apenas em `trainer.criterion`). O Ultralytics cria o EMA fazendo
+    `deepcopy(model)` logo após `setup_model()`. Se este objeto guardasse
+    `self.trainer`, o deepcopy tentaria clonar o trainer inteiro junto
+    (dataloader, optimizer, scaler...), o que é lento, pesado e arriscado.
+
+    Por isso ele só guarda valores simples (floats/strings) e um buffer de
+    tensor — copiáveis e serializáveis sem problema.
+    """
+    def __init__(self, loss_type="ce", alpha_focal=0.25, gamma_focal=2.0,
+                 label_smoothing=0.0, class_weights=None):
         super().__init__()
-        self.trainer = trainer
+        self.loss_type = loss_type
+        self.alpha_focal = alpha_focal
+        self.gamma_focal = gamma_focal
+        self.label_smoothing = label_smoothing
 
-    def forward(self, preds, targets):
-        current_smoothing = getattr(self.trainer.args, 'label_smoothing', 0.0)
+        cw = class_weights if class_weights is not None else torch.empty(0)
+        # persistent=False -> não entra no state_dict do checkpoint
+        self.register_buffer("class_weights", cw, persistent=False)
 
-        if self.trainer.loss_type == "focal":
-            focal_fn = FocalLoss(alpha=self.trainer.alpha_focal, gamma=self.trainer.gamma_focal, label_smoothing=current_smoothing)
-            return focal_fn(preds, targets)
-        elif self.trainer.loss_type == "weighted_ce":
-            return F.cross_entropy(preds, targets, weight=self.trainer.class_weights.to(preds.dtype), label_smoothing=current_smoothing)
+    def _raw(self, logits, targets):
+        """Cálculo puro da loss, dado os logits e os targets já extraídos."""
+        if self.loss_type == "focal":
+            focal_fn = FocalLoss(alpha=self.alpha_focal, gamma=self.gamma_focal,
+                                  label_smoothing=self.label_smoothing)
+            return focal_fn(logits, targets)
+        elif self.loss_type == "weighted_ce":
+            return F.cross_entropy(logits, targets, weight=self.class_weights.to(logits.dtype),
+                                    label_smoothing=self.label_smoothing)
         else:
-            return F.cross_entropy(preds, targets, weight=None, label_smoothing=current_smoothing)
+            return F.cross_entropy(logits, targets, weight=None,
+                                    label_smoothing=self.label_smoothing)
+
+    def forward(self, preds, batch):
+        """
+        Assinatura EXIGIDA pelo Ultralytics: `BaseModel.loss()` chama
+        `self.criterion(preds, batch)` e espera de volta uma tupla
+        `(loss_para_backward, loss_items_para_log)`.
+
+        `batch` aqui é o dict completo do batch (com a chave "cls"), não
+        apenas o tensor de targets — diferente da versão anterior desta
+        classe, que recebia `targets` direto.
+        """
+        logits = preds[1] if isinstance(preds, (list, tuple)) else preds
+        targets = (batch["cls"] if isinstance(batch, dict) else batch).to(logits.device)
+        loss = self._raw(logits, targets)
+        return loss, loss.detach()
 
 
 # ==============================================================================
 # 3. TRAINER CUSTOMIZADO
 # ==============================================================================
 class WeightedClassificationTrainer(ClassificationTrainer):
+    # Valores de fallback caso seja instanciado sem variáveis de ambiente
     loss_type = "ce"
     alpha_focal = 0.25
     gamma_focal = 2.0
@@ -121,15 +158,26 @@ class WeightedClassificationTrainer(ClassificationTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self.loss_type = os.environ.get("YOLO_LOSS_TYPE", "ce")
+        self.alpha_focal = float(os.environ.get("YOLO_ALPHA_FOCAL", "0.25"))
+        self.gamma_focal = float(os.environ.get("YOLO_GAMMA_FOCAL", "2.0"))
+
         if self.loss_type in ["focal", "weighted_ce"]:
             pesos = calculate_dataset_class_weights(self.args.data)
-            self.class_weights = torch.tensor(pesos, dtype=torch.float32)
-            if torch.cuda.is_available():
-                self.class_weights = self.class_weights.cuda()
+            class_weights = torch.tensor(pesos, dtype=torch.float32)
         else:
-            self.class_weights = None
+            class_weights = None
 
-        self.criterion = CustomYoloLoss(self)
+        # Guardado no trainer só por conveniência (o validator chama via
+        # self.trainer.criterion). A cópia que realmente importa para o
+        # treino/backward é injetada em get_model(), dentro do model.
+        self.criterion = CustomYoloLoss(
+            loss_type=self.loss_type,
+            alpha_focal=self.alpha_focal,
+            gamma_focal=self.gamma_focal,
+            label_smoothing=getattr(self.args, "label_smoothing", 0.0),
+            class_weights=class_weights,
+        )
 
         print("\n" + "=" * 70)
         if self.loss_type == "focal":
@@ -140,9 +188,28 @@ class WeightedClassificationTrainer(ClassificationTrainer):
             print(f"📊 [YOLO LOSS] MODE: CROSS-ENTROPY PADRÃO")
         print("=" * 70)
 
-    # 🟢 CONECTOR CORRIGIDO: Puxa o dataset de dentro do arquivo global data_augs da pasta pai
+    def get_model(self, cfg=None, weights=None, verbose=True):
+        """
+        A CORREÇÃO REAL DO BUG.
+
+        O Ultralytics nunca chama `trainer.compute_loss()` — o loop de
+        treino faz `self.model(batch)`, que internamente usa
+        `model.criterion` (não `trainer.criterion`). Sem este override,
+        `model.criterion` ficava sempre como `v8ClassificationLoss`
+        (cross-entropy padrão do Ultralytics, fixo), e por isso a loss
+        nunca mudava entre focal/weighted_ce/ce.
+
+        Precisa injetar AQUI (dentro de get_model, chamado por
+        setup_model()) e não em outro lugar, porque o EMA
+        (`self.ema = ModelEMA(self.model)`) é criado por deepcopy do model
+        pouco depois — se a injeção viesse depois disso, o EMA continuaria
+        com o criterion padrão.
+        """
+        model = super().get_model(cfg=cfg, weights=weights, verbose=verbose)
+        model.criterion = self.criterion
+        return model
+
     def build_dataset(self, img_path, mode="train", batch=None):
-        """Sobrescreve a inicialização do dataset injetando o pipeline unificado do data_augs.py"""
         from data_augs import AugmentedClassificationDataset
         return AugmentedClassificationDataset(
             root=img_path, 

@@ -2,21 +2,24 @@
 
 import os
 import sys
+import time
+import torch
 
 # Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+# Garante que o Python encontre o set_global_seed.py na raiz do projeto (dois níveis acima)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-import time
-import torch
 from train import run_training
 from test import run_evaluation
+from set_global_seed import set_global_seed
 
 # ============================================================
 # CONFIGURAÇÕES PADRÃO (VALORES DE FALLBACK)
 # ============================================================
 DATASET_PATH        = "../../dataset_txt"
-EPOCHS              = 2
-WARMUP_EPOCHS       = 1
+EPOCHS              = 150
+WARMUP_EPOCHS       = 10
 LR_DEFAULT          = 3e-5
 WEIGHT_DECAY        = 1e-2
 PATIENCE            = 40
@@ -35,6 +38,8 @@ EXPERIMENTOS = [
 ]
 
 if __name__ == "__main__":
+    
+    set_global_seed()
     
     historico_runs = []
     
@@ -76,7 +81,7 @@ if __name__ == "__main__":
                 gamma_focal=gamma_focal
             )
             
-            # 2. 🟢 Dispara a Etapa de Teste Desvinculada de forma Sequencial
+            # 2. Dispara a Etapa de Teste Desvinculada de forma Sequencial
             f1_final = run_evaluation(
                 run_path=pasta_output_run,
                 dataset_path=DATASET_PATH,

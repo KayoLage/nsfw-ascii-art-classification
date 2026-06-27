@@ -12,18 +12,15 @@ from utils import compute_core_metrics, plot_standard_confusion_matrix # 🟢 Im
 from PIL import Image, ImageDraw, ImageFont
 from sklearn.metrics import confusion_matrix
 
-def set_seed(seed=42):
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+from set_global_seed import set_global_seed
 
 # =========================================================================
 # 📊 AVALIAÇÃO CEGA NO TESTE (LIMIAR FIXO 0.5)
 # =========================================================================
 def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224):
 
+    set_global_seed()
+    
     model_path = os.path.join(run_path, "weights", "best_f1.pt")
 
     if not os.path.exists(model_path):

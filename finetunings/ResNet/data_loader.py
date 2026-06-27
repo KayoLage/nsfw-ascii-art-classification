@@ -1,4 +1,4 @@
-# data_loader.py
+# ResNet/data_loader.py
 
 import os
 import torch
@@ -8,6 +8,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import datasets, transforms
 from batch_sampler import ASCIISmartBatchSampler
 
+# Importa a função central mapeada na pasta pai
 from data_augs import get_train_augmentations
 
 def variable_resolution_collate(batch):
@@ -53,21 +54,42 @@ def variable_resolution_collate(batch):
             img, 
             (pad_left, pad_right, pad_top, pad_bottom), 
             mode='constant', 
-            value=0
+            value=0  # Mantém o fundo preto perfeito em [0, 1]
         )
         padded_images.append(img_padded)
         
-    return torch.stack(padded_images), torch.tensor(labels)
+    # CASO 1: Normalização em lote para Resolução Variável (Pós-Padding)
+    batch_images = torch.stack(padded_images)
+    batch_labels = torch.tensor(labels)
+    
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+    batch_images = (batch_images - mean) / std
+    
+    return batch_images, batch_labels
+
+
+# CASO 2: Collate customizado para aplicar a normalização no caminho de Resolução Fixa
+def fixed_resolution_collate(batch):
+    batch_images = torch.stack([item[0] for item in batch])
+    batch_labels = torch.tensor([item[1] for item in batch])
+    
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+    batch_images = (batch_images - mean) / std
+    
+    return batch_images, batch_labels
 
 
 class ASCIIDataset(Dataset):
-    """Dataset Wrapper otimizado integrado ao pipeline unificado do data_augs."""
+    """Dataset Wrapper otimizado integrado ao pipeline central de data_augs."""
     def __init__(self, base_dataset, is_train=False, translate=0.1, scale=0.15, 
-                 p_erase=0.2, hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20)):
+                 p_erase=0.2, hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20), 
+                 p_levels=0.0, p_exposure=0.0):
         self.base_dataset = base_dataset
         self.is_train = is_train
         
-        # Constrói a pipeline chamando a assinatura unificada correta
+        # Constrói o pipeline estrutural chamando as chaves unificadas
         self.augmentations = get_train_augmentations(
             translate=translate,
             scale=scale,
@@ -75,7 +97,9 @@ class ASCIIDataset(Dataset):
             hflip_p=hflip_p,
             vflip_p=vflip_p,
             rotate_p=rotate_p,
-            crop_p=crop_p
+            crop_p=crop_p,
+            p_levels=p_levels,
+            p_exposure=p_exposure
         )
 
     def __len__(self):
@@ -91,7 +115,8 @@ class ASCIIDataset(Dataset):
 class ASCIIDataLoader:
     def __init__(self, data_dir, batch_size=32, num_workers=4, 
                  dynamic_jitter=0.05, translate=0.1, scale=0.15, p_erase=0.2,
-                 hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20), fixed_resolution=None):
+                 hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20), 
+                 fixed_resolution=None, p_levels=0.0, p_exposure=0.0):
         self.data_dir = data_dir
         self.batch_size = batch_size
         self.num_workers = num_workers
@@ -104,6 +129,8 @@ class ASCIIDataLoader:
         self.rotate_p = rotate_p
         self.crop_p = crop_p
         self.fixed_resolution = fixed_resolution
+        self.p_levels = p_levels
+        self.p_exposure = p_exposure
         
         transform_list = []
         if fixed_resolution is not None:
@@ -144,7 +171,9 @@ class ASCIIDataLoader:
             hflip_p=self.hflip_p,
             vflip_p=self.vflip_p,
             rotate_p=self.rotate_p,
-            crop_p=self.crop_p
+            crop_p=self.crop_p,
+            p_levels=self.p_levels,
+            p_exposure=self.p_exposure
         )
         
         if self.fixed_resolution is not None:
@@ -153,7 +182,8 @@ class ASCIIDataLoader:
                 batch_size=self.batch_size,
                 shuffle=is_train,
                 num_workers=self.num_workers,
-                pin_memory=True
+                pin_memory=True,
+                collate_fn=fixed_resolution_collate
             )
         else:
             smart_sampler = ASCIISmartBatchSampler(

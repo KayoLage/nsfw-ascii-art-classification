@@ -1,4 +1,4 @@
-# main.py
+# ResNet/main.py
 
 import os
 import sys
@@ -6,10 +6,18 @@ import time
 import torch
 from datetime import datetime
 
+# 1. Garante que o Python encontre o data_augs e set_global_seed na raiz (2 níveis acima)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+# 2. Garante que encontre scripts na pasta pai (1 nível acima, se necessário)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+# 3. Garante o escopo da pasta local do ResNet
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from train import run_training
 from test import run_evaluation
+from set_global_seed import set_global_seed  # 🟢 Importação do motor de sementes centralizado
 
 # ============================================================
 # CONFIGURAÇÕES DE FALLBACK (PARÂMETROS GLOBAIS)
@@ -21,15 +29,19 @@ WEIGHT_DECAY    = 5e-2
 PATIENCE        = 40
 LABEL_SMOOTHING = 0
 DYNAMIC_JITTER  = 0.15
+alpha_focal     = 0.25
+gamma_focal     = 2.0
 
 # ======= HIPERPARÂMETROS GLOBAIS DE AUMENTAÇÃO (AUGS) ======= #
-H_FLIP_GLOBAL    = 0.50
-V_FLIP_GLOBAL    = 0.50
-TRANSLATE        = 0.00
-SCALE_GLOBAL     = 0.10
-CROPPING         = (0.5, 0.10)   # Tupla customizada: (probabilidade, intensidade)
-P_ERASING_GLOBAL = 0.20          # Ativando o nosso apagador binário customizado (P&B)
-P_ROTATE_GLOBAL  = 0.50          # Probabilidade global de rotação discreta de 90°
+H_FLIP_GLOBAL     = 0.50
+V_FLIP_GLOBAL     = 0.50
+SCALE_GLOBAL      = 0.10
+CROPPING          = (0.5, 0.10)   # Tupla customizada: (probabilidade, intensidade)
+P_ERASING_GLOBAL  = 0.20          # Ativando o nosso apagador binário customizado (P&B)
+P_ROTATE_GLOBAL   = 0.50          # Probabilidade global de rotação discreta de 90°
+P_LEVELS_GLOBAL   = 0.30
+P_EXPOSURE_GLOBAL = 0.30
+TRANSLATE         = 0.00
 # ============================================================= #
 
 # Grade de experimentos variando o nível de tunabilidade para ASCII Art
@@ -44,10 +56,7 @@ EXPERIMENTOS = [
         "lr": 5e-5,
         "img_res": 224
     },
-]
-
-"""
-{
+    {
         "model_name": "mobilenet_v3_large", 
         "unfreeze": -1, 
         "batch": 32, 
@@ -93,7 +102,7 @@ EXPERIMENTOS = [
         "lr": 5e-5,
         "img_res": 1024
     }
-"""
+]
 
 if __name__ == "__main__":
     print("============================================================")
@@ -101,6 +110,9 @@ if __name__ == "__main__":
     print(f"📋 Total de experimentos agendados: {len(EXPERIMENTOS)}")
     print("============================================================")
     
+    # seta seed global
+    set_global_seed()
+
     historico_runs = []
     
     for idx, exp in enumerate(EXPERIMENTOS, start=1):
@@ -113,12 +125,11 @@ if __name__ == "__main__":
         fixed_res   = (img_res, img_res)
         current_dataset_path = f"../../dataset_res{img_res}"
         
-        # Formata string de status do congelamento
         unfreeze_str = "FULL BACKBONE (-1)" if unfreeze == -1 else f"{unfreeze} BLOCK(S)"
         
         print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] RANGER CONFIG:")
         print(f"   ➔ MODELO: {model_name.upper()} | RES: {img_res}x{img_res} | UNFREEZE: {unfreeze_str}")
-        print(f"   ➔ AUGS FIXAS: Rot90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Scale={SCALE_GLOBAL} | Erase={P_ERASING_GLOBAL}")
+        print(f"   ➔ AUGS FIXAS: Rot90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Scale={SCALE_GLOBAL} | Levels p={P_LEVELS_GLOBAL} | Exposure p={P_EXPOSURE_GLOBAL} | Erase={P_ERASING_GLOBAL}")
         print(f"   ➔ PASTA DO DATASET: {current_dataset_path}")
         print("-" * 60)
         
@@ -130,7 +141,6 @@ if __name__ == "__main__":
         pasta_output_run = "N/A"
         
         try:
-            # 1. Dispara o Treinamento Unificado com mapeamento corrigido de parâmetros
             pasta_output_run = run_training(
                 dataset_path=current_dataset_path,
                 model_name=model_name,
@@ -151,12 +161,14 @@ if __name__ == "__main__":
                 rotate_p=P_ROTATE_GLOBAL,  
                 crop_p=CROPPING,      
                 loss_type="focal",
-                alpha_focal=0.25,
-                gamma_focal=2.0,
-                fixed_resolution=fixed_res
+                alpha_focal=alpha_focal,
+                gamma_focal=gamma_focal,
+                fixed_resolution=fixed_res,
+                p_levels=P_LEVELS_GLOBAL,
+                p_exposure=P_EXPOSURE_GLOBAL
+                # 🟢 Parâmetro de semente manual removido completamente!
             )
             
-            # 2. Dispara a Inferência Definitiva de Teste (Execução Normal)
             print(f"\n🔍 [TESTE] Iniciando avaliação definitiva pós-treino completo...")
             f1_macro_teste = run_evaluation(
                 run_path=pasta_output_run,
@@ -180,7 +192,6 @@ if __name__ == "__main__":
             print("\n\n🛑 [INTERRUPÇÃO] Ctrl+C detectado pelo usuário!")
             duracao = (time.time() - t_inicio) / 60
             
-            # Se o treino sequer começou a criar a pasta, não roda a validação
             if pasta_output_run == "N/A" or not os.path.exists(pasta_output_run):
                 print("⚠️ O treinamento foi interrompido antes da inicialização do diretório de checkpoints. Pulando teste.")
                 historico_runs.append({
@@ -224,7 +235,7 @@ if __name__ == "__main__":
             
             torch.cuda.empty_cache()
             print("\n⏩ Avançando para o próximo experimento agendado na fila...")
-            time.sleep(2)  # Janela curta para caso você queira pressionar Ctrl+C de novo e parar o lote todo
+            time.sleep(2)
             continue
 
         except Exception as e:
