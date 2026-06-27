@@ -44,63 +44,43 @@ P_EXPOSURE_GLOBAL = 0.30
 TRANSLATE         = 0.00
 # ============================================================= #
 
-# Grade de experimentos variando o nível de tunabilidade para ASCII Art
 EXPERIMENTOS = [
-    # --------------------------------------------------------
-    # MOBILENET V3 LARGE
-    # --------------------------------------------------------
+    # MOBILENETV3-LARGE    
     {
         "model_name": "mobilenet_v3_large", 
-        "unfreeze": -1,              # TREINO COMPLETO (Ideal para adaptar filtros a traços de caracteres)
+        "unfreeze": 2, 
         "batch": 32, 
         "lr": 5e-5,
-        "img_res": 224
+        "img_res": 224,
+        "loss_type": "ce"
     },
+    
+    {
+        "model_name": "mobilenet_v3_large", 
+        "unfreeze": 6, 
+        "batch": 32, 
+        "lr": 1e-4,
+        "img_res": 224,
+        "loss_type": "ce"
+    },
+    
     {
         "model_name": "mobilenet_v3_large", 
         "unfreeze": -1, 
         "batch": 32, 
-        "lr": 5e-5,
-        "img_res": 1024
-    },
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 4,               # Fine-tuning profundo das camadas superiores
-        "batch": 32, 
-        "lr": 5e-5,
-        "img_res": 224
-    },
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 8, 
-        "batch": 32, 
-        "lr": 5e-5,
-        "img_res": 224
-    },
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 1,               # Apenas a camada de classificação (Feature Extractor puro)
-        "batch": 32, 
-        "lr": 1e-4, 
-        "img_res": 224
+        "lr": 5e-4,
+        "img_res": 224,
+        "loss_type": "ce"
     },
 
-    # --------------------------------------------------------
-    # RESNET 50
-    # --------------------------------------------------------
-    {
-        "model_name": "resnet50", 
-        "unfreeze": 2,              # Descongela layer4 e layer3
-        "batch": 32, 
-        "lr": 5e-5,
-        "img_res": 224
-    },
+    # RESNET50
     {
         "model_name": "resnet50", 
         "unfreeze": 2, 
         "batch": 32, 
         "lr": 5e-5,
-        "img_res": 1024
+        "img_res": 224,
+        "loss_type": "ce"
     }
 ]
 

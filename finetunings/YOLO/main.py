@@ -1,18 +1,12 @@
 # YOLO/main.py
-
 import os
 import sys
 import time
 import torch
 from datetime import datetime
 
-# 1. Garante que o Python encontre o data_augs e set_global_seed na raiz (2 níveis acima)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-
-# 2. Garante que encontre scripts na pasta pai (1 nível acima, se necessário)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
-# 3. Garante o escopo da pasta local do ResNet
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from data_augs import AugmentedClassificationDataset 
@@ -24,6 +18,8 @@ from set_global_seed import set_global_seed
 # HIPERPARÂMETROS CONFIGURADOS COMO GLOBAIS / FIXOS
 # ============================================================ #
 MODELO_BASE     = "../../yolo26x-cls.pt"
+BATCH_SIZE      = 32
+FREEZE          = 2
 EPOCHS          = 150
 WARMUP_EPOCHS   = 5
 OPTIMIZER       = "AdamW"
@@ -43,66 +39,30 @@ P_ERASING_GLOBAL  = 0.20
 P_ROTATE_GLOBAL   = 0.50
 P_LEVELS_GLOBAL   = 0.30
 P_EXPOSURE_GLOBAL = 0.30
-# ============================================================= #
 
-# Grid focado unicamente na variação matemática da Loss
+# Grid limpo focado puramente na variação da perda (Loss)
 EXPERIMENTOS = [
-    
     {
         "imgsz": 224,
         "freeze": 2,
         "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.6,
-        "gamma_focal": 2.0,
-    },
-    
-    {
-        "imgsz": 224,
-        "freeze": 2,
-        "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.7,
-        "gamma_focal": 2.0,
-    },
-    
-    {
-        "imgsz": 224,
-        "freeze": -1,
-        "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.80,
-        "gamma_focal": 2.0,
-    },
-    
-    {
-        "imgsz": 1024,
-        "freeze": -1,
-        "batch": 16,
-        "loss_type": "focal",
-        "alpha_focal": 0.80,
-        "gamma_focal": 2.0,
+        "loss_type": "ce",
     },
 ]
- 
 
 if __name__ == "__main__":
-
-    # seta seed global
     set_global_seed()
-
     historico_runs = []
 
     for idx, exp in enumerate(EXPERIMENTOS, start=1):
         imgsz       = exp["imgsz"]
-        freeze      = exp["freeze"]
-        batch       = exp.get("batch", 32)
+        freeze      = exp.get("freeze", FREEZE)
+        batch       = exp.get("batch", BATCH_SIZE)
         lr0         = exp.get("lr0", LR0_DEFAULT)
         loss_type   = exp.get("loss_type", "focal")
         alpha_focal = exp.get("alpha_focal", 0.80)
         gamma_focal = exp.get("gamma_focal", 2.0)
-
-        # Injeta com segurança as configurações globais de aumento no barramento estático do Dataset
+        
         AugmentedClassificationDataset.rotate_p   = P_ROTATE_GLOBAL
         AugmentedClassificationDataset.crop_p     = CROPPING
         AugmentedClassificationDataset.erasing_p  = P_ERASING_GLOBAL
@@ -119,7 +79,6 @@ if __name__ == "__main__":
         print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] CONFIG:")
         print(f"   ➔ LOSS: {loss_details}")
         print(f"   ➔ LR0: {lr0:.2e} | BATCH: {batch} | IMGSZ: {imgsz} | FREEZE: {freeze}")
-        print(f"   ➔ AUGS FIXAS: Rotate90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Levels p={P_LEVELS_GLOBAL} | Exposure p={P_EXPOSURE_GLOBAL} | Erasing P&B p={P_ERASING_GLOBAL}")
         print("-" * 60)
 
         DATASET_RAIZ = f"../../dataset_res{imgsz}"
@@ -131,9 +90,6 @@ if __name__ == "__main__":
         t_inicio = time.time()
 
         try:
-            # ======================================================== #
-            # TREINAMENTO
-            # ======================================================== #
             pasta_output_run = run_training(
                 dataset_path=DATASET_RAIZ,
                 modelo_base=MODELO_BASE,
@@ -160,12 +116,8 @@ if __name__ == "__main__":
                 erasing_p=P_ERASING_GLOBAL,
                 levels_p=P_LEVELS_GLOBAL,
                 exposure_p=P_EXPOSURE_GLOBAL
-                # 🟢 Parâmetro 'seed' removido por completo!
             )
 
-            # ======================================================== #
-            # TESTE
-            # ======================================================== #
             print(f"\n🔎 Iniciando avaliação cega de teste para a run: {pasta_output_run}")
             dataset_test_path = os.path.join(DATASET_RAIZ, "test")
             
@@ -177,7 +129,6 @@ if __name__ == "__main__":
             )
 
             duracao = (time.time() - t_inicio) / 60
-
             historico_runs.append({
                 "status": "Sucesso ✅",
                 "config": f"LOSS={loss_type.upper()} | IMGSZ={imgsz}",
@@ -202,5 +153,5 @@ if __name__ == "__main__":
     for run in historico_runs:
         print(f"🔹 {run['config']} -> {run['status']} | Tempo: {run['tempo']}")
         if run['path'] != "N/A":
-            print(f"   └── Pasta: {run['path']}")
+            print(f"    └── Pasta: {run['path']}")
     print("=" * 75)

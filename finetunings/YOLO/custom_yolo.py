@@ -40,8 +40,6 @@ class CustomClassificationValidator(ClassificationValidator):
 
         if self.trainer is not None:
             with torch.no_grad():
-                # 🟢 self.trainer.criterion agora usa a MESMA assinatura que o
-                # model.criterion usa internamente: (preds, batch_dict) -> (loss, loss_detach)
                 current_loss, _ = self.trainer.criterion(preds, batch)
                 self.epoch_loss_values.append(current_loss.item())
 
@@ -93,18 +91,6 @@ class CustomClassificationValidator(ClassificationValidator):
 # 2. MOTOR MATEMÁTICO DA LOSS CUSTOMIZADA
 # ==============================================================================
 class CustomYoloLoss(torch.nn.Module):
-    """
-    Este objeto NÃO guarda mais referência ao trainer.
-
-    Motivo: este criterion vai morar dentro de `model.criterion` (não mais
-    apenas em `trainer.criterion`). O Ultralytics cria o EMA fazendo
-    `deepcopy(model)` logo após `setup_model()`. Se este objeto guardasse
-    `self.trainer`, o deepcopy tentaria clonar o trainer inteiro junto
-    (dataloader, optimizer, scaler...), o que é lento, pesado e arriscado.
-
-    Por isso ele só guarda valores simples (floats/strings) e um buffer de
-    tensor — copiáveis e serializáveis sem problema.
-    """
     def __init__(self, loss_type="ce", alpha_focal=0.25, gamma_focal=2.0,
                  label_smoothing=0.0, class_weights=None):
         super().__init__()
@@ -114,14 +100,12 @@ class CustomYoloLoss(torch.nn.Module):
         self.label_smoothing = label_smoothing
 
         cw = class_weights if class_weights is not None else torch.empty(0)
-        # persistent=False -> não entra no state_dict do checkpoint
         self.register_buffer("class_weights", cw, persistent=False)
 
     def _raw(self, logits, targets):
-        """Cálculo puro da loss, dado os logits e os targets já extraídos."""
         if self.loss_type == "focal":
             focal_fn = FocalLoss(alpha=self.alpha_focal, gamma=self.gamma_focal,
-                                  label_smoothing=self.label_smoothing)
+                                 label_smoothing=self.label_smoothing)
             return focal_fn(logits, targets)
         elif self.loss_type == "weighted_ce":
             return F.cross_entropy(logits, targets, weight=self.class_weights.to(logits.dtype),
@@ -131,15 +115,6 @@ class CustomYoloLoss(torch.nn.Module):
                                     label_smoothing=self.label_smoothing)
 
     def forward(self, preds, batch):
-        """
-        Assinatura EXIGIDA pelo Ultralytics: `BaseModel.loss()` chama
-        `self.criterion(preds, batch)` e espera de volta uma tupla
-        `(loss_para_backward, loss_items_para_log)`.
-
-        `batch` aqui é o dict completo do batch (com a chave "cls"), não
-        apenas o tensor de targets — diferente da versão anterior desta
-        classe, que recebia `targets` direto.
-        """
         logits = preds[1] if isinstance(preds, (list, tuple)) else preds
         targets = (batch["cls"] if isinstance(batch, dict) else batch).to(logits.device)
         loss = self._raw(logits, targets)
@@ -150,7 +125,6 @@ class CustomYoloLoss(torch.nn.Module):
 # 3. TRAINER CUSTOMIZADO
 # ==============================================================================
 class WeightedClassificationTrainer(ClassificationTrainer):
-    # Valores de fallback caso seja instanciado sem variáveis de ambiente
     loss_type = "ce"
     alpha_focal = 0.25
     gamma_focal = 2.0
@@ -168,9 +142,6 @@ class WeightedClassificationTrainer(ClassificationTrainer):
         else:
             class_weights = None
 
-        # Guardado no trainer só por conveniência (o validator chama via
-        # self.trainer.criterion). A cópia que realmente importa para o
-        # treino/backward é injetada em get_model(), dentro do model.
         self.criterion = CustomYoloLoss(
             loss_type=self.loss_type,
             alpha_focal=self.alpha_focal,
@@ -189,22 +160,6 @@ class WeightedClassificationTrainer(ClassificationTrainer):
         print("=" * 70)
 
     def get_model(self, cfg=None, weights=None, verbose=True):
-        """
-        A CORREÇÃO REAL DO BUG.
-
-        O Ultralytics nunca chama `trainer.compute_loss()` — o loop de
-        treino faz `self.model(batch)`, que internamente usa
-        `model.criterion` (não `trainer.criterion`). Sem este override,
-        `model.criterion` ficava sempre como `v8ClassificationLoss`
-        (cross-entropy padrão do Ultralytics, fixo), e por isso a loss
-        nunca mudava entre focal/weighted_ce/ce.
-
-        Precisa injetar AQUI (dentro de get_model, chamado por
-        setup_model()) e não em outro lugar, porque o EMA
-        (`self.ema = ModelEMA(self.model)`) é criado por deepcopy do model
-        pouco depois — se a injeção viesse depois disso, o EMA continuaria
-        com o criterion padrão.
-        """
         model = super().get_model(cfg=cfg, weights=weights, verbose=verbose)
         model.criterion = self.criterion
         return model

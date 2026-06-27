@@ -30,6 +30,10 @@ from set_global_seed import set_global_seed, SEED_GLOBAL
 def save_debug_batches(loader, output_dir, class_names, num_batches=3):
     print(f"\n📸 [DEBUG AUGS] Gerando visualização dos primeiros {num_batches} batches de treino...")
     
+    # Define as constantes do ImageNet para a desnormalização gráfica
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+    
     for batch_idx, (images, labels) in enumerate(loader):
         if batch_idx >= num_batches:
             break
@@ -44,10 +48,18 @@ def save_debug_batches(loader, output_dir, class_names, num_batches=3):
         for i in range(len(axes)):
             ax = axes[i]
             if i < num_images:
-                img_tensor = images[i]
-                np_img = img_tensor.permute(1, 2, 0).cpu().numpy()
+                # 1. Clona o tensor para não contaminar o lote real que vai para a GPU
+                img_tensor = images[i].clone().detach().cpu()
+                
+                # 2. DESNORMALIZAÇÃO: Aplica a matemática reversa apenas se a imagem tiver 3 canais (RGB)
+                if img_tensor.size(0) == 3:
+                    img_tensor = (img_tensor * std) + mean
+                
+                # 3. Transpõe para o formato (H, W, C) do Matplotlib
+                np_img = img_tensor.permute(1, 2, 0).numpy()
                 np_img = np.clip(np_img, 0, 1)
                 
+                # 4. Renderização em tela
                 if np_img.shape[-1] == 1:
                     ax.imshow(np_img.squeeze(-1), cmap='gray')
                 else:
@@ -63,6 +75,7 @@ def save_debug_batches(loader, output_dir, class_names, num_batches=3):
         plt.close(fig)
         print(f"   └── 🖼️ Lote de debug salvo com sucesso em: {batch_img_path}")
     print("🟩 [DEBUG AUGS] Batches salvos. Inicializando motores de treinamento...\n")
+    
 
 def configure_backbone_freezing(model, unfreeze_groups):
     if unfreeze_groups == -1:

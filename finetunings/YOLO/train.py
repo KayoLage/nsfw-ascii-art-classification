@@ -11,7 +11,6 @@ from ultralytics import YOLO
 from custom_yolo import WeightedClassificationTrainer
 from data_augs import AugmentedClassificationDataset
 
-# Mapeia as duas subpastas superiores para os subprocessos herdarem o caminho da raiz corretamente
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
@@ -31,7 +30,6 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
     os.environ["YOLO_ALPHA_FOCAL"] = str(alpha_focal)
     os.environ["YOLO_GAMMA_FOCAL"] = str(gamma_focal)
 
-    # Guardando o dicionário completo para salvar no JSON colhendo a constante SEED_GLOBAL
     hyperparameters = {
         "dataset_path": dataset_path,
         "modelo_base": modelo_base,
@@ -64,10 +62,8 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
     model_version = Path(modelo_base).stem.split("-cls")[0]
     curr_time_data = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # Força o reset completo e determinístico de hardware a cada nova execução do loop
     set_global_seed()
 
-    # Injeção dinâmica direto nos motores do modelo e do dataset unificado
     WeightedClassificationTrainer.loss_type = loss_type
     WeightedClassificationTrainer.alpha_focal = alpha_focal
     WeightedClassificationTrainer.gamma_focal = gamma_focal
@@ -78,7 +74,6 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
     AugmentedClassificationDataset.levels_p = levels_p
     AugmentedClassificationDataset.exposure_p = exposure_p
     
-    # Monta o nome da run de forma dinâmica
     run_name = f"run_{curr_time_data}_{model_version}_freeze{freeze}_res{imgsz}_loss_{loss_type}"
 
     if loss_type == "focal":
@@ -86,10 +81,8 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
     if label_smoothing != 0:
         run_name += f"_lbSmooth{label_smoothing}"
 
-    p_crop = crop_p[0] if isinstance(crop_p, (tuple, list)) else crop_p
-
     model = YOLO(modelo_base)
-
+    
     model.train(
         data=dataset_path,
         project=os.path.abspath("runs"),
@@ -115,12 +108,11 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
         scale=scale, 
         erasing=0.0, 
         degrees=0.0, hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, mosaic=0.0, mixup=0.0, auto_augment=None,
-        seed=SEED_GLOBAL  # 🟢 Alinha os motores internos primitivos do próprio Ultralytics
+        seed=SEED_GLOBAL
     )
 
     run_save_dir = Path(model.trainer.save_dir)
     
-    # Salva o arquivo no diretório oficial pós-inicialização
     json_path = run_save_dir / "train_hyperparameters.json"
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(hyperparameters, f, indent=4, ensure_ascii=False)

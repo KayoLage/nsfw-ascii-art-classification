@@ -20,7 +20,7 @@ URL_FONTE = "http://ftp.riken.jp/GNU/unifont/unifont-15.0.04/unifont-15.0.04.ttf
 RESOLUCAO = 224
 
 data_path = ".././data/dataset_kappa_final.csv"
-base_output_dir = f"../dataset2_res{RESOLUCAO}"
+base_output_dir = f"../dataset_res{RESOLUCAO}"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
@@ -83,7 +83,7 @@ def apply_letterbox(img_proporcional, target_size=224):
 # ==========================================
 # PIPELINE DE PREPARAÇÃO SINCRONIZADO
 # ==========================================
-def pipeline_preparacao_yolo(seed=SEED_GLOBAL):
+def pipeline_preparacao_imgs(seed=SEED_GLOBAL):
     print("Carregando o dataset original...")
     df = pd.read_csv(data_path)
     print(f"Total de registros carregados: {len(df)}")
@@ -130,7 +130,7 @@ def pipeline_preparacao_yolo(seed=SEED_GLOBAL):
     print("\nIniciando renderização isotrópica (Letterbox) e distribuição nas pastas...")
     caminhos_imagens = []
 
-    for idx, row in tqdm(df_final.iterrows(), total=len(df_final), desc="[YOLO] Renderizando Imagens"):
+    for idx, row in tqdm(df_final.iterrows(), total=len(df_final), desc="Renderizando Imagens"):
         img_pure = text_to_img_proporcional(row[coluna_texto], tamanho_fonte=16)
 
         if img_pure is None:
@@ -168,4 +168,4 @@ if __name__ == "__main__":
             print(f"Erro ao baixar automaticamente: {e}")
             print("Por favor, baixe o arquivo manualmente e coloque nesta pasta.")
             
-    pipeline_preparacao_yolo(seed=SEED_GLOBAL)
+    pipeline_preparacao_imgs(seed=SEED_GLOBAL)

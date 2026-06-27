@@ -26,11 +26,11 @@ echo "=================================================="
 echo "Iniciando o pipeline de execução em lote..."
 echo "=================================================="
 
-echo "[$(date +'%H:%M:%S')] Entrando em YOLO/ e iniciando main.py..."
-cd YOLO
-python main.py
-cd ..
-echo "--------------------------------------------------"
+#echo "[$(date +'%H:%M:%S')] Entrando em YOLO/ e iniciando main.py..."
+#cd YOLO
+#python main.py
+#cd ..
+#echo "--------------------------------------------------"
 
 echo "[$(date +'%H:%M:%S')] Entrando em ResNet/ e iniciando main.py..."
 cd ResNet

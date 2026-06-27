@@ -14,6 +14,7 @@ from sklearn.metrics import confusion_matrix
 
 # Injeta o diretório de finetunings no PATH para importação do utils
 sys.path.append(str(Path("../finetunings").resolve()))
+
 try:
     from utils import compute_core_metrics, plot_standard_confusion_matrix
 except ImportError:
@@ -203,10 +204,10 @@ def main():
     # Gera a matriz de confusão e plota usando a função do seu utils.py
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     matrix_path = run_dir / "confusion_matrix.png"
-    plot_standard_confusion_matrix(cm, class_names=["SFW", "NSFW/Café"], output_path=str(matrix_path))
+    plot_standard_confusion_matrix(cm, class_names=["SFW", "NSFW"], output_path=str(matrix_path))
     
-    print(f"\n✅ Run concluída e salva com sucesso!")
-    print(f"📊 Resultados em: {run_dir}")
+    print(f"\nRun concluída e salva com sucesso!")
+    print(f"Resultados em: {run_dir}")
     print(json.dumps(metrics_formatada, indent=2))
 
 if __name__ == "__main__":

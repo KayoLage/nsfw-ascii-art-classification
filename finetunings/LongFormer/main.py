@@ -19,8 +19,8 @@ from set_global_seed import set_global_seed
 # ============================================================
 DATASET_PATH        = "../../dataset_txt"
 EPOCHS              = 150
-WARMUP_EPOCHS       = 10
-LR_DEFAULT          = 3e-5
+WARMUP_EPOCHS       = 5
+LR_DEFAULT          = 5e-5
 WEIGHT_DECAY        = 1e-2
 PATIENCE            = 40
 LABEL_SMOOTHING     = 0
@@ -31,9 +31,7 @@ EXPERIMENTOS = [
         "unfreeze": 2, 
         "batch": 12, 
         "lr": 5e-5, 
-        "loss_type": "focal", 
-        "alpha_focal": 0.25, 
-        "gamma_focal": 2.0
+        "loss_type": "ce", 
     },
 ]
 
