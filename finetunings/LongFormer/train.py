@@ -12,11 +12,9 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 from transformers import LongformerForSequenceClassification
-from sklearn.metrics import confusion_matrix
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 
-# Importando o loader específico de texto e o motor de métricas universal
 from data_loader import TokenDataLoader
 from utils import compute_core_metrics, FocalLoss
 
@@ -100,75 +98,14 @@ def validate(model, loader, criterion, device, epoch, writer):
             all_predictions.extend(predicted.cpu().numpy())
             
     val_loss = running_loss / total_samples
-    
-    # 🌟 CHAMADA AO MOTOR UNIVERSAL DE MÉTRICAS (Alinhado com as outras redes)
     res = compute_core_metrics(y_true=all_targets, y_pred=all_predictions)
     f1_macro = res["f1_macro"]
+    recall_c1 = res["nsfw_recall"] # ➔ Extraindo o Recall da classe minoritária
     
     writer.add_scalar("Loss/Validation", val_loss, epoch)
     writer.add_scalar("Metrics/F1-Macro", f1_macro, epoch)
-    return val_loss, f1_macro
+    return val_loss, f1_macro, recall_c1
 
-def test(model, loader, device, experiment_dir, loss_type, threshold=0.5):
-    print(f"\n⏳ Executando Inferência Cega de Teste (Limiar: {threshold:.4f})...")
-    model.eval()
-    all_targets, all_class_1_probs = [], []
-    
-    with torch.no_grad():
-        for batch_inputs, labels in loader:
-            input_ids = batch_inputs["input_ids"].to(device)
-            attention_mask = batch_inputs["attention_mask"].to(device)
-            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-            probabilities = torch.softmax(outputs.logits, dim=1)
-            
-            all_targets.extend(labels.cpu().numpy())
-            all_class_1_probs.extend(probabilities[:, 1].cpu().numpy())
-            
-    all_targets = np.array(all_targets)
-    all_class_1_probs = np.array(all_class_1_probs)
-    final_preds = (all_class_1_probs >= threshold).astype(int)
-    
-    # 🌟 EXTRAÇÃO UNIFORME DE MÉTRICAS VIA UTILS.PY PARA O JSON DE TESTE
-    test_res = compute_core_metrics(y_true=all_targets, y_pred=final_preds)
-    
-    test_metrics_report = {
-        "model_architecture": "longformer-base",
-        "loss_type": str(loss_type),
-        "total_test_samples": int(len(all_targets)),
-        "optimal_threshold": float(threshold),
-        "f1_macro": test_res["f1_macro"],
-        "accuracy": test_res["accuracy"],
-        "precision_class_0": test_res["sfw_precision"],
-        "precision_class_1": test_res["nsfw_precision"],
-        "recall_class_0": test_res["sfw_recall"],
-        "recall_class_1": test_res["nsfw_recall"],
-        "evaluation_timestamp": str(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    }
-    
-    with open(os.path.join(experiment_dir, "test_metrics.json"), "w", encoding="utf-8") as f:
-        json.dump(test_metrics_report, f, indent=4, ensure_ascii=False)
-
-    cm = confusion_matrix(all_targets, final_preds)
-    fig_cm, ax_cm = plt.subplots(figsize=(6, 5))
-    im = ax_cm.imshow(cm, cmap='Purples', interpolation='nearest')
-    fig_cm.colorbar(im, ax=ax_cm)
-    ax_cm.set_xticks(np.arange(2)); ax_cm.set_yticks(np.arange(2))
-    ax_cm.set_xticklabels(["SFW (0)", "NSFW (1)"]); ax_cm.set_yticklabels(["SFW (0)", "NSFW (1)"])
-    
-    thresh = cm.max() / 2.0
-    for i in range(2):
-        for j in range(2):
-            ax_cm.text(j, i, format(cm[i, j], 'd'), ha="center", va="center",
-                       color="white" if cm[i, j] > thresh else "black", fontsize=12, weight='bold')
-            
-    plt.tight_layout()
-    plt.savefig(os.path.join(experiment_dir, "confusion_matrix_test.png"), dpi=150)
-    plt.close(fig_cm)
-    return test_res["f1_macro"]
-
-# ==============================================================================
-# FUNÇÃO CENTRAL DE ORQUESTRAÇÃO DO LONGFORMER
-# ==============================================================================
 def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10, 
                  batch_size=12, lr=2e-5, weight_decay=1e-2, patience=40, 
                  unfreeze_layers=2, label_smoothing=0.0, max_sequence_length=4096,
@@ -194,7 +131,6 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
     loader = TokenDataLoader(dataset_path, batch_size=batch_size, num_workers=4, max_length=max_sequence_length)
     train_loader, train_classes = loader.get_loader('train')
     val_loader, _ = loader.get_loader('val')
-    test_loader, _ = loader.get_loader('test')
     native_tokenizer = loader.collate_fn.tokenizer
     num_classes = len(train_classes)
 
@@ -214,14 +150,16 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
 
     optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=weight_decay)
     
-    # CHAVEAMENTO DINÂMICO E CENTRALIZADO DA LOSS
     if loss_type == "focal":
         criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal, label_smoothing=label_smoothing)
         print(f"📊 [LONGFORMER LOSS] FOCAL LOSS ATIVADA | Alpha: {alpha_focal} | Gamma: {gamma_focal}")
-    else:
+    elif loss_type == "weighted_ce":
         criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
         print("📊 [LONGFORMER LOSS] WEIGHTED CROSS-ENTROPY (RAIZ QUADRADA) ATIVADA")
-    
+    elif loss_type == "ce":
+        criterion = nn.CrossEntropyLoss(weight=None, label_smoothing=label_smoothing)
+        print("📊 [LONGFORMER LOSS] PURE CROSS-ENTROPY ATIVADA")
+        
     scheduler_warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs)
     scheduler_plateau = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=2)
     
@@ -240,9 +178,9 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
             warmup_tag = " (Warmup)" if epoch <= warmup_epochs else ""
             
             train_loss = train(model, train_loader, criterion, optimizer, device, epoch)
-            val_loss, val_f1 = validate(model, val_loader, criterion, device, epoch, writer)
+            val_loss, val_f1, val_recall_c1 = validate(model, val_loader, criterion, device, epoch, writer)
             
-            print(f"[Época {epoch}]{warmup_tag} LR: {current_lr:.2e} | Train Loss: {train_loss:.4f} | Val F1-Macro: {val_f1:.4f}")
+            print(f"[Época {epoch}]{warmup_tag} LR: {current_lr:.2e} | Train Loss: {train_loss:.4f} | Val F1-Macro: {val_f1:.4f} | Val Recall C1: {val_recall_c1:.4f}")
             writer.add_scalar("Loss/Train", train_loss, epoch)
             writer.add_scalar("Misc/Learning_Rate", current_lr, epoch)
             
@@ -277,16 +215,12 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
         plt.plot(history_epochs, history_val_loss, label='Val Loss', color='#ff7f0e', marker='o', markersize=4)
         plt.xlabel('Época')
         plt.ylabel('Loss')
-        plt.title(f'Curva de Perda - Longformer ({loss_type.upper()})')
+        plt.title(f'{loss_type.upper()}')
         plt.legend()
         plt.grid(True, linestyle='--', alpha=0.6)
         plt.tight_layout()
         plt.savefig(os.path.join(experiment_dir, "loss_training_validation.png"), dpi=150)
         plt.close()
 
-    if os.path.exists(checkpoint_path):
-        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-
-    f1_teste_final = test(model, test_loader, device, experiment_dir, loss_type=loss_type, threshold=0.5)
     writer.close()
-    return experiment_dir, f1_teste_final
+    return experiment_dir

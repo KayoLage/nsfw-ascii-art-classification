@@ -1,5 +1,6 @@
+# data_loader.py
+
 import os
-import random
 import torch
 import numpy as np
 import torch.nn.functional as F
@@ -7,29 +8,19 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import datasets, transforms
 from batch_sampler import ASCIISmartBatchSampler
 
+from data_augs import get_train_augmentations
+
 def variable_resolution_collate(batch):
-    """
-    Intercepta o lote, encontra a maior dimensão presente entre as imagens 
-    DESTE lote específico, limita pelo CAPPED_SIZE (1280), e redimensiona todas 
-    as imagens do lote proporcionalmente para essa resolução máxima do lote.
-    Em seguida, aplica o letterbox centralizado múltiplo de 32.
-    """
     images = [item[0] for item in batch]
     labels = [item[1] for item in batch]
     
     CAPPED_SIZE = 1280
-    
-    # 1. Descobre dinamicamente a maior dimensão (H ou W) presente NESTE lote
     batch_max_dim = max(max(img.shape[1], img.shape[2]) for img in images)
-    
-    # 2. Define a resolução alvo deste lote, respeitando o teto de 1280
     batch_target_size = min(batch_max_dim, CAPPED_SIZE)
     
     processed_images = []
     for img in images:
         h, w = img.shape[1], img.shape[2]
-        
-        # 3. Redimensiona a imagem para que seu MAIOR lado case com a resolução do lote
         scale = batch_target_size / max(h, w)
         new_h = int(h * scale)
         new_w = int(w * scale)
@@ -42,11 +33,9 @@ def variable_resolution_collate(batch):
         ).squeeze(0)
         processed_images.append(img_resized)
             
-    # 4. Encontra o envelope final (teto) após o redimensionamento uniforme
     max_h = max(img.shape[1] for img in processed_images)
     max_w = max(img.shape[2] for img in processed_images)
     
-    # Garante que as dimensões finais do lote sejam múltiplos de 32
     max_h = ((max_h + 31) // 32) * 32
     max_w = ((max_w + 31) // 32) * 32
     
@@ -55,7 +44,6 @@ def variable_resolution_collate(batch):
         pad_h = max_h - img.shape[1]
         pad_w = max_w - img.shape[2]
         
-        # Letterbox centralizado simétrico
         pad_left = pad_w // 2
         pad_right = pad_w - pad_left
         pad_top = pad_h // 2
@@ -72,109 +60,71 @@ def variable_resolution_collate(batch):
     return torch.stack(padded_images), torch.tensor(labels)
 
 
-class ASCIINegative(object):
-    """Aplica a inversão matemática de contraste pura (0.0 vira 1.0 e vice-versa)."""
-    def __call__(self, img_tensor):
-        return 1.0 - img_tensor
-
-
-class ASCIIRandomCrop(object):
-    """Recorta a imagem mantendo entre min_scale e 100% da resolução original sem deformar."""
-    def __init__(self, min_scale=0.90):
-        self.min_scale = min_scale  
-
-    def __call__(self, img_tensor):
-        c, h, w = img_tensor.shape
-        if h < 32 or w < 32:
-            return img_tensor
-
-        scale_h = random.uniform(self.min_scale, 1.0)
-        scale_w = random.uniform(self.min_scale, 1.0)
-        
-        new_h = int(h * scale_h)
-        new_w = int(w * scale_w)
-        
-        top = torch.randint(0, h - new_h + 1, (1,)).item()
-        left = torch.randint(0, w - new_w + 1, (1,)).item()
-        
-        return img_tensor[:, top:top+new_h, left:left+new_w]
-
-
 class ASCIIDataset(Dataset):
-    """
-    Dataset Wrapper padrão. Aplica as mesmas transformações geométricas e
-    de textura para todas as imagens de treino, independente da classe.
-    """
-    def __init__(self, base_dataset, is_train=False, p_negative=0.3, p_crop=0.3, min_scale_crop=0.90):
+    """Dataset Wrapper otimizado integrado ao pipeline unificado do data_augs."""
+    def __init__(self, base_dataset, is_train=False, translate=0.1, scale=0.15, 
+                 p_erase=0.2, hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20)):
         self.base_dataset = base_dataset
         self.is_train = is_train
-        self.p_negative = p_negative
-        self.p_crop = p_crop
         
-        self.negative_fn = ASCIINegative()
-        self.crop_fn = ASCIIRandomCrop(min_scale=min_scale_crop)
-        
-        self.geo_transform = transforms.Compose([
-            transforms.RandomHorizontalFlip(p=0.5),
-            transforms.RandomVerticalFlip(p=0.5),
-            transforms.RandomChoice([
-                transforms.RandomRotation(degrees=(0, 0)),
-                transforms.RandomRotation(degrees=(180, 180)) 
-            ]),
-            transforms.RandomAffine(degrees=0, translate=(0.05, 0.05))
-        ])
+        # Constrói a pipeline chamando a assinatura unificada correta
+        self.augmentations = get_train_augmentations(
+            translate=translate,
+            scale=scale,
+            p_erase=p_erase,
+            hflip_p=hflip_p,
+            vflip_p=vflip_p,
+            rotate_p=rotate_p,
+            crop_p=crop_p
+        )
 
     def __len__(self):
         return len(self.base_dataset)
 
     def __getitem__(self, idx):
         img_tensor, label = self.base_dataset[idx]
-        
         if self.is_train:
-            img_tensor = self.geo_transform(img_tensor)
-            
-            if torch.rand(1).item() <= self.p_negative:
-                img_tensor = self.negative_fn(img_tensor)
-                
-            if torch.rand(1).item() <= self.p_crop:
-                img_tensor = self.crop_fn(img_tensor)
-                
+            img_tensor = self.augmentations(img_tensor)
         return img_tensor, label
 
 
 class ASCIIDataLoader:
     def __init__(self, data_dir, batch_size=32, num_workers=4, 
-                 dynamic_jitter=0.05, p_negative=0.3, p_crop=0.3, min_scale_crop=0.90):
+                 dynamic_jitter=0.05, translate=0.1, scale=0.15, p_erase=0.2,
+                 hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20), fixed_resolution=None):
         self.data_dir = data_dir
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.dynamic_jitter = dynamic_jitter
-        self.p_negative = p_negative
-        self.p_crop = p_crop
-        self.min_scale_crop = min_scale_crop
+        self.translate = translate
+        self.scale = scale
+        self.p_erase = p_erase
+        self.hflip_p = hflip_p
+        self.vflip_p = vflip_p
+        self.rotate_p = rotate_p
+        self.crop_p = crop_p
+        self.fixed_resolution = fixed_resolution
         
-        self.base_transform = transforms.Compose([
-            transforms.ToTensor(),
-        ])
+        transform_list = []
+        if fixed_resolution is not None:
+            print(f"📏 Modo Resolução Fixa Ativado Estruturalmente: {fixed_resolution}")
+            transform_list.append(transforms.Resize(fixed_resolution))
+            
+        transform_list.append(transforms.ToTensor())
+        self.base_transform = transforms.Compose(transform_list)
 
     def get_class_weights(self, split='train'):
-        """Calcula os pesos das classes suavizados pela raiz quadrada."""
         split_dir = os.path.join(self.data_dir, split)
         if not os.path.exists(split_dir):
             raise ValueError(f"O diretório de split '{split_dir}' não foi encontrado.")
             
         dataset_meta = datasets.ImageFolder(root=split_dir)
         targets = np.array(dataset_meta.targets)
-        
         contagens = np.bincount(targets)
         total_amostras = len(targets)
         
-        # Suavização por Raiz Quadrada para conter picos na loss de validação
         pesos_suaves = np.sqrt(total_amostras / contagens)
-        
-        # Normalização matemática para manter a média dos pesos estável em 1.0
         pesos_suaves = pesos_suaves / np.mean(pesos_suaves)
-        
         return torch.tensor(pesos_suaves, dtype=torch.float)
 
     def get_loader(self, split):
@@ -188,25 +138,37 @@ class ASCIIDataLoader:
         dataset = ASCIIDataset(
             base_dataset=raw_dataset,
             is_train=is_train,
-            p_negative=self.p_negative,
-            p_crop=self.p_crop,
-            min_scale_crop=self.min_scale_crop
+            translate=self.translate,
+            scale=self.scale,
+            p_erase=self.p_erase,
+            hflip_p=self.hflip_p,
+            vflip_p=self.vflip_p,
+            rotate_p=self.rotate_p,
+            crop_p=self.crop_p
         )
         
-        # Ativa o jitter dinâmico apenas se for o split de treino
-        smart_sampler = ASCIISmartBatchSampler(
-            dataset=raw_dataset, 
-            batch_size=self.batch_size, 
-            shuffle=is_train,
-            dynamic_jitter=self.dynamic_jitter if is_train else 0.0
-        )
+        if self.fixed_resolution is not None:
+            loader = DataLoader(
+                dataset,
+                batch_size=self.batch_size,
+                shuffle=is_train,
+                num_workers=self.num_workers,
+                pin_memory=True
+            )
+        else:
+            smart_sampler = ASCIISmartBatchSampler(
+                dataset=raw_dataset, 
+                batch_size=self.batch_size, 
+                shuffle=is_train,
+                dynamic_jitter=self.dynamic_jitter if is_train else 0.0
+            )
 
-        loader = DataLoader(
-            dataset,
-            batch_sampler=smart_sampler,
-            num_workers=self.num_workers,
-            pin_memory=True,              
-            collate_fn=variable_resolution_collate  
-        )
+            loader = DataLoader(
+                dataset,
+                batch_sampler=smart_sampler,
+                num_workers=self.num_workers,
+                pin_memory=True,
+                collate_fn=variable_resolution_collate  
+            )
         
         return loader, raw_dataset.classes

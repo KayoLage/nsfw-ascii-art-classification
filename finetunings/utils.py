@@ -1,10 +1,11 @@
 # utils.py
+
 import os
 import torch
 import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
-from sklearn.metrics import precision_recall_fscore_support
+from sklearn.metrics import precision_recall_fscore_support, roc_auc_score # 🚀 Importado roc_auc_score
 
 # ==============================================================================
 # 1. MOTOR DE LOSS UNIVERSAL (PYTORCH PURO)
@@ -25,7 +26,8 @@ class FocalLoss(nn.Module):
         )
         pt = torch.exp(-ce_loss)
         
-        # Balanço dinâmico: alpha para classe 1 (NSFW), 1-alpha para classe 0 (SFW)
+        # Balanço dinâmico: alpha para classe 1 (Café/NSFW), 1-alpha para classe 0 (SFW)
+        # Fórmula: alpha * (1 - pt)**gamma * ce_loss
         alpha_weight = torch.where(targets == 1, self.alpha, 1.0 - self.alpha)
         focal_loss = alpha_weight * ((1.0 - pt) ** self.gamma) * ce_loss
         
@@ -39,11 +41,12 @@ class FocalLoss(nn.Module):
 # ==============================================================================
 # 2. MOTOR DE MÉTRICAS UNIVERSAL (NUMPY / SKLEARN PURO)
 # ==============================================================================
-def compute_core_metrics(y_true, y_pred):
+def compute_core_metrics(y_true, y_pred, y_score=None):
     """
     Calcula as métricas de classificação de forma idêntica para qualquer modelo.
     y_true: Array contendo os IDs reais das classes.
-    y_pred: Array contendo as predições decididas pelo modelo.
+    y_pred: Array contendo as predições decididas pelo modelo (0 ou 1).
+    y_score: Array opcional com as probabilidades contínuas pós-Softmax da inferência.
     """
     y_true = np.array(y_true)
     y_pred = np.array(y_pred)
@@ -54,13 +57,13 @@ def compute_core_metrics(y_true, y_pred):
     )
     accuracy = np.mean(y_pred == y_true)
     
-    # Métricas específicas por classe (0 = SFW, 1 = NSFW)
+    # Métricas específicas por classe (0 = SFW, 1 = Café/NSFW)
     prec_per_class, rec_per_class, f1_per_class, _ = precision_recall_fscore_support(
         y_true, y_pred, average=None, labels=[0, 1], zero_division=0
     )
     
     # Dicionário padronizado com nomenclatura fixa para gráficos e JSONs
-    return {
+    metrics = {
         "accuracy": float(accuracy),
         "f1_macro": float(f1_macro),
         "precision_macro": float(precision_macro),
@@ -71,8 +74,31 @@ def compute_core_metrics(y_true, y_pred):
         "nsfw_f1": float(f1_per_class[1]),
         "nsfw_precision": float(prec_per_class[1]),
         "nsfw_recall": float(rec_per_class[1]),
+        "roc_auc": None # Fallback caso não seja possível calcular
     }
+    
+    # 🚀 Cálculo seguro e dinâmico de ROC AUC
+    if y_score is not None:
+        try:
+            y_score = np.array(y_score)
+            # Se for passada a matriz completa [Batch, 2], extrai apenas a probabilidade da classe 1
+            if len(y_score.shape) > 1 and y_score.shape[1] == 2:
+                y_score_pos = y_score[:, 1]
+            else:
+                y_score_pos = y_score
+                
+            # Só calcula se houver elementos de ambas as classes na rodada atual
+            if len(np.unique(y_true)) > 1:
+                metrics["roc_auc"] = float(roc_auc_score(y_true, y_score_pos))
+        except Exception as e:
+            print(f"⚠️ Erro ao calcular ROC AUC no motor de métricas: {e}")
+            
+    return metrics
 
+
+# ==============================================================================
+# 3. BALANCEADOR DINÂMICO DE DATASET
+# ==============================================================================
 def calculate_dataset_class_weights(data_dir):
     """
     Varre a pasta train/ do dataset, conta as imagens por classe e devolve
@@ -93,9 +119,39 @@ def calculate_dataset_class_weights(data_dir):
     
     total_imagens = sum(contagem_por_classe)
     
-    # Lógica de balanceamento por raiz quadrada (idêntica ao que o seu YOLO usava)
+    # Lógica de balanceamento por raiz quadrada (idêntica ao que o seu YOLO usa)
     pesos_suaves = np.sqrt(total_imagens / np.array(contagem_por_classe, dtype=np.float32))
     pesos_normalizados = (pesos_suaves / np.mean(pesos_suaves)).tolist()
     
-    print(f"⚖️  [UTILS] Pesos calculados dinamicamente para {classes}: {pesos_normalizados}")
+    print(f"[UTILS] Pesos calculados dinamicamente para {classes}: {pesos_normalizados}")
     return pesos_normalizados
+
+
+# Plot matriz confusao
+def plot_standard_confusion_matrix(cm, class_names, output_path):
+    """
+    Gera uma matriz de confusão minimalista e padronizada para as publicações.
+    """
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    
+    fig, ax = plt.subplots(figsize=(5, 4.5))
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap="Blues",
+        xticklabels=class_names,
+        yticklabels=class_names,
+        cbar=False,
+        annot_kws={"size": 14, "weight": "bold"},
+        ax=ax
+    )
+    ax.set_title("")
+    ax.set_xlabel("")
+    ax.set_ylabel("")
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    
+    

@@ -1,15 +1,22 @@
 # main.py
+
 import os
+import sys
+
+# Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 import time
 import torch
 from train import run_training
+from test import run_evaluation
 
 # ============================================================
 # CONFIGURAÇÕES PADRÃO (VALORES DE FALLBACK)
 # ============================================================
 DATASET_PATH        = "../../dataset_txt"
-EPOCHS              = 100
-WARMUP_EPOCHS       = 10
+EPOCHS              = 2
+WARMUP_EPOCHS       = 1
 LR_DEFAULT          = 3e-5
 WEIGHT_DECAY        = 1e-2
 PATIENCE            = 40
@@ -22,23 +29,12 @@ EXPERIMENTOS = [
         "batch": 12, 
         "lr": 5e-5, 
         "loss_type": "focal", 
-        "alpha_focal": 0.80, 
+        "alpha_focal": 0.25, 
         "gamma_focal": 2.0
     },
-    
-    {
-        "unfreeze": 2, 
-        "batch": 12, 
-        "lr": 5e-5, 
-        "loss_type": "ce"
-    }
 ]
 
 if __name__ == "__main__":
-    print("============================================================")
-    print("🤖 PIPELINE LONGFORMER EM LOTE ACTIVATED (SIBGRAPI 2026)")
-    print(f"📋 Total de experimentos agendados: {len(EXPERIMENTOS)}")
-    print("============================================================")
     
     historico_runs = []
     
@@ -53,7 +49,7 @@ if __name__ == "__main__":
         loss_details = f"{loss_type.upper()} (a={alpha_focal}, g={gamma_focal})" if loss_type == "focal" else "WEIGHTED CE"
         print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] RANGER CONFIG:")
         print(f"   ➔ LOSS:     {loss_details}")
-        print(f"   ➔ LR:       {lr:.2e} | BATCH: {batch} | UNFREEZE: {unfreeze}")
+        print(f"   ➔ LR:        {lr:.2e} | BATCH: {batch} | UNFREEZE: {unfreeze}")
         print("-" * 60)
         
         if not os.path.exists(DATASET_PATH):
@@ -63,8 +59,8 @@ if __name__ == "__main__":
         t_inicio = time.time()
         
         try:
-            # Despacha os parâmetros locais para o motor do train.py
-            pasta_output_run, f1_final = run_training(
+            # 1. Dispara a Etapa de Treinamento Isolada
+            pasta_output_run = run_training(
                 dataset_path=DATASET_PATH,
                 epochs=EPOCHS,
                 warmup_epochs=WARMUP_EPOCHS,
@@ -78,6 +74,15 @@ if __name__ == "__main__":
                 loss_type=loss_type,
                 alpha_focal=alpha_focal,
                 gamma_focal=gamma_focal
+            )
+            
+            # 2. 🟢 Dispara a Etapa de Teste Desvinculada de forma Sequencial
+            f1_final = run_evaluation(
+                run_path=pasta_output_run,
+                dataset_path=DATASET_PATH,
+                loss_type=loss_type,
+                threshold=0.5,
+                max_sequence_length=MAX_SEQUENCE_LENGTH
             )
             
             duracao = (time.time() - t_inicio) / 60
@@ -110,5 +115,5 @@ if __name__ == "__main__":
     for run in historico_runs:
         print(f"🔹 {run['config']} -> {run['status']} | Tempo: {run['tempo']} | Test F1-Macro: {run['f1_macro']:.4f}")
         if run['path'] != "N/A":
-            print(f"    └── Salvo em: {run['path']}")
+            print(f"      └── Salvo em: {run['path']}")
     print("=" * 80)

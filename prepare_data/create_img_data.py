@@ -1,4 +1,4 @@
-# create_yolo_data.py
+# create_img_data.py
 import os
 import random
 import urllib.request
@@ -12,10 +12,10 @@ from tqdm import tqdm
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
 URL_FONTE = "http://ftp.riken.jp/GNU/unifont/unifont-15.0.04/unifont-15.0.04.ttf"
-RESOLUCAO_YOLO = 224  # Resolução exigida pelo YOLO-cls
+RESOLUCAO = 224
 
-data_path = '.././data/dataset_final.csv'
-base_output_dir = f"../dataset_yolo_res{RESOLUCAO_YOLO}"
+data_path = ".././data/dataset_kappa_final.csv"
+base_output_dir = f"../dataset_res{RESOLUCAO}"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
@@ -42,24 +42,26 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
         print(f"Erro: Fonte '{FONTE_PATH}' não encontrada no diretório.")
         return None
 
-    imagem_temp = Image.new("L", (1, 1))
-    draw_temp = ImageDraw.Draw(imagem_temp)
-    bbox = draw_temp.textbbox((0, 0), "⣿", font=fonte)
-
-    largura_char = bbox[2] - bbox[0]
+    # 1. Obtém as métricas verticais oficiais da fonte (ascent + descent)
     ascent, descent = fonte.getmetrics()
     altura_real_linha = ascent + descent
 
+    # 2. Obtém a largura da célula monoespaçada usando um caractere comum qualquer
+    largura_char = int(fonte.getlength("A"))
+
+    # 3. Calcula as dimensões finais com base na contagem de caracteres e linhas
     largura_max_chars = max(len(linha) for linha in linhas) if linhas else 0
     largura_img = largura_max_chars * largura_char
     altura_img = len(linhas) * altura_real_linha
 
     if largura_img == 0 or altura_img == 0:
-        return Image.new("L", (RESOLUCAO_YOLO, RESOLUCAO_YOLO), color=0)
+        return Image.new("L", (RESOLUCAO, RESOLUCAO), color=0)
 
+    # 4. Cria a tela com o tamanho exato calculado
     imagem = Image.new("L", (largura_img, altura_img), color=0)
     draw = ImageDraw.Draw(imagem)
 
+    # 5. Renderiza cada linha no grid homogêneo
     for y, line in enumerate(linhas):
         draw.text((0, y * altura_real_linha), line, font=fonte, fill=255)
 
@@ -100,7 +102,7 @@ def pipeline_preparacao_yolo():
     print("Carregando o dataset original...")
     df = pd.read_csv(data_path)
     print(f"Total de registros carregados: {len(df)}")
-    print(f'Fazendo dataset com resolução: {RESOLUCAO_YOLO}x{RESOLUCAO_YOLO}')
+    print(f'Fazendo dataset com resolução: {RESOLUCAO}x{RESOLUCAO}')
     
     df = df[df[coluna_classe].between(0, 5)].copy()
     df[coluna_classe] = df[coluna_classe].astype(int)
@@ -146,7 +148,7 @@ def pipeline_preparacao_yolo():
             print("Execução interrompida por falta da fonte.")
             return
 
-        img_yolo = apply_letterbox(img_pure, target_size=RESOLUCAO_YOLO)
+        img_yolo = apply_letterbox(img_pure, target_size=RESOLUCAO)
 
         split_atual = row["split"]
         classe_atual = str(row[coluna_classe])
@@ -168,7 +170,7 @@ def pipeline_preparacao_yolo():
 
 
 if __name__ == "__main__":
-    # Garante a consistência determinística global antes de fatiar o dataset
+    # Garante reprodutibilidade
     set_seed(42)
     
     # Executa o download da fonte caso não exista no diretório superior
