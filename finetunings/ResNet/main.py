@@ -45,40 +45,12 @@ TRANSLATE         = 0.00
 # ============================================================= #
 
 EXPERIMENTOS = [
-    # MOBILENETV3-LARGE    
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 2, 
-        "batch": 32, 
-        "lr": 5e-5,
-        "img_res": 224,
-        "loss_type": "ce"
-    },
-    
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 6, 
-        "batch": 32, 
-        "lr": 1e-4,
-        "img_res": 224,
-        "loss_type": "ce"
-    },
-    
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": -1, 
-        "batch": 32, 
-        "lr": 5e-4,
-        "img_res": 224,
-        "loss_type": "ce"
-    },
-
     # RESNET50
     {
         "model_name": "resnet50", 
-        "unfreeze": 2, 
+        "unfreeze": -1, 
         "batch": 32, 
-        "lr": 5e-5,
+        "lr": 5e-4,
         "img_res": 224,
         "loss_type": "ce"
     }
