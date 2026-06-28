@@ -53,17 +53,9 @@ EXPERIMENTOS = [
         "batch": 32, 
         "lr": 5e-4,
         "img_res": 224,
-        "loss_type": "ce"
-    },
-    
-    # MOBILENET_V3_LARGE
-    {
-        "model_name": "mobilenet_v3_large", 
-        "unfreeze": 10, 
-        "batch": 32, 
-        "lr": 8e-5,
-        "img_res": 224,
-        "loss_type": "ce"
+        "loss_type": "focal",
+        "alpha_focal:" 0.25,
+        "gamma_focal:" 2.00,
     },
     
     # RESNET50
@@ -73,8 +65,11 @@ EXPERIMENTOS = [
         "batch": 32, 
         "lr": 5e-4,
         "img_res": 224,
-        "loss_type": "ce"
+        "loss_type": "focal",
+        "alpha_focal:" 0.25,
+        "gamma_focal:" 2.00,
     },
+    
 ]
 
 if __name__ == "__main__":

@@ -85,7 +85,7 @@ def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", id_column
 # BLOCO DE EXECUÇÃO
 # ==========================================
 if __name__ == "__main__":
-    CSV_INPUT = ".././data/dataset_kappa_final.csv"
+    CSV_INPUT = ".././data/dataset_kappa_1vote.csv"
     OUTPUT_DIRECTORY = "../dataset_txt"
 
     prepare_ascii_data(

@@ -45,25 +45,21 @@ P_EXPOSURE_GLOBAL = 0.30
 EXPERIMENTOS = [
     {
         "imgsz": 224,
-        "freeze": 2,
+        "freeze": 3,
         "batch": 32,
-        "loss_type": "ce",
-    },
-    
+        "loss_type": "focal",
+        "alpha_focal": 0.25,
+        "gamma_focal": 2.00,
+    }, 
+
     {
         "imgsz": 224,
-        "freeze": 4,
+        "freeze": 3,
         "batch": 32,
-        "loss_type": "ce",
-    },
-    
-    {
-        "imgsz": 224,
-        "freeze": 6,
-        "batch": 32,
-        "loss_type": "ce",
-    },
-    
+        "loss_type": "focal",
+        "alpha_focal": 0.60,
+        "gamma_focal": 1.50,
+    }, 
 ]
 
 if __name__ == "__main__":

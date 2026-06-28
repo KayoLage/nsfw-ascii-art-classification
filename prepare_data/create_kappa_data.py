@@ -35,9 +35,7 @@ df_risia = carregar_csv_forcado('dataset_RISIA_completo.csv', 'classe_risia', ma
 df_thuts = carregar_csv_forcado('dataset_THUTS.csv', 'classe_thuts', manter_texto=False)
 df_final = carregar_csv_forcado('../data/dataset_final.csv', 'classe_final_orig', manter_texto=False)
 
-print("Datasets carregados com sucesso posicional!")
-print(df_risia['id'].dtype, df_thuts['id'].dtype, df_final['id'].dtype)
-
+# Merge global para processamento
 df_merged = df_risia.merge(df_thuts, on='id', how='inner').merge(df_final, on='id', how='inner')
 
 colunas_anotadores = ['classe_risia', 'classe_thuts', 'classe_final_orig']
@@ -56,26 +54,15 @@ def normalizar_classe(val):
 for col in colunas_anotadores:
     df_merged[col] = df_merged[col].apply(normalizar_classe)
 
-# 4. Matriz de votos para o Kappa de Fleiss
+# Contagem de votos para a regra de descarte padrão
 votos_0 = (df_merged[colunas_anotadores] == 0).sum(axis=1)
 votos_1 = (df_merged[colunas_anotadores] == 1).sum(axis=1)
 votos_nao_sei = (df_merged[colunas_anotadores] == -1).sum(axis=1)
 
-matriz_kappa = np.column_stack((votos_0, votos_1))
+matriz_kappa_global = np.column_stack((votos_0, votos_1, votos_nao_sei))
+kappa_global = fleiss_kappa(matriz_kappa_global, method='fleiss')
 
-linhas_validas_kappa = (votos_nao_sei == 0)
-n_excluidas_kappa = (~linhas_validas_kappa).sum()
-if n_excluidas_kappa > 0:
-    print(f"[INFO] {n_excluidas_kappa} instância(s) excluída(s) do cálculo do Kappa "
-          f"por conter ao menos um voto 'Não sei' (Fleiss exige avaliação completa).")
-
-kappa_score = fleiss_kappa(matriz_kappa[linhas_validas_kappa], method='fleiss')
-
-print(f"\n=========================================")
-print(f"Coeficiente Kappa de Fleiss Calculado: {kappa_score:.4f}")
-print(f"=========================================\n")
-
-# 5. Votação e descarte
+# Votação majoritária padrão
 classes_finais = []
 status_instancia = []
 
@@ -97,56 +84,92 @@ for idx, row in df_merged.iterrows():
 df_merged['classe_voto'] = classes_finais
 df_merged['status'] = status_instancia
 
-instancias_salvas = df_merged[df_merged['status'] != 'dropado']
-unanimes = (instancias_salvas['classe_risia'] == instancias_salvas['classe_thuts']) & (instancias_salvas['classe_thuts'] == instancias_salvas['classe_final_orig'])
-total_discordaram = len(instancias_salvas) - unanimes.sum()
+# 1. Salvar o arquivo dataset_kappa_final.csv normalmente
+mascara_salvas = df_merged['status'] != 'dropado'
+df_kappa_final_temp = df_merged[mascara_salvas][['id', 'texto', 'classe_voto']].rename(columns={'classe_voto': 'classe'})
+df_kappa_final_temp['classe'] = df_kappa_final_temp['classe'].astype(int)
+df_kappa_final_temp.to_csv('../data/dataset_kappa_final.csv', index=False)
 
+# 2. Gerar e salvar o dataset_kappa_1vote.csv dropando quem tem ao menos 1 voto "Não Sei"
+mascara_zero_nao_sei = (votos_nao_sei == 0) & (df_merged['status'] != 'dropado')
+df_1vote_temp = df_merged[mascara_zero_nao_sei][['id', 'texto', 'classe_voto']].rename(columns={'classe_voto': 'classe'})
+df_1vote_temp['classe'] = df_1vote_temp['classe'].astype(int)
+os.makedirs('../data', exist_ok=True)
+df_1vote_temp.to_csv('../data/dataset_kappa_1vote.csv', index=False)
+
+print("\n[INFO] Arquivos salvos no disco com sucesso. Iniciando o teste de leitura forçada...")
+
+# ==============================================================================
+# 🌟 O TESTE SOLICITADO: LER DIRETAMENTE DO DISCO PARA CALCULAR O KAPPA
+# ==============================================================================
+
+# Carrega os arquivos finais gravados no disco
+df_disco_final = pd.read_csv('../data/dataset_kappa_final.csv')
+df_disco_1vote = pd.read_csv('../data/dataset_kappa_1vote.csv')
+
+# Para recalcular o Kappa do que veio do disco, recuperamos os votos originais via inner merge
+df_validacao_final = df_disco_final[['id']].merge(df_merged, on='id', how='inner')
+df_validacao_1vote = df_disco_1vote[['id']].merge(df_merged, on='id', how='inner')
+
+# Matriz para o Dataset Final Padrão (3 categorias)
+v_0_f = (df_validacao_final[colunas_anotadores] == 0).sum(axis=1)
+v_1_f = (df_validacao_final[colunas_anotadores] == 1).sum(axis=1)
+v_ns_f = (df_validacao_final[colunas_anotadores] == -1).sum(axis=1)
+matriz_final_disco = np.column_stack((v_0_f, v_1_f, v_ns_f))
+kappa_filtrado = fleiss_kappa(matriz_final_disco, method='fleiss')
+
+# Matriz para o Dataset Strict 1-Vote (Como não tem 'Não Sei', usamos 2 colunas estáveis)
+v_0_1v = (df_validacao_1vote[colunas_anotadores] == 0).sum(axis=1)
+v_1_1v = (df_validacao_1vote[colunas_anotadores] == 1).sum(axis=1)
+matriz_1vote_disco = np.column_stack((v_0_1v, v_1_1v))
+kappa_1vote = fleiss_kappa(matriz_1vote_disco, method='fleiss')
+
+# ==============================================================================
+
+# Métricas extras para o relatório
+instancias_salvas = df_merged[mascara_salvas]
+unanimes = (
+    (instancias_salvas['classe_risia'] == instancias_salvas['classe_thuts']) & 
+    (instancias_salvas['classe_thuts'] == instancias_salvas['classe_final_orig']) &
+    (instancias_salvas['classe_risia'] != -1)
+)
+total_discordaram = len(instancias_salvas) - unanimes.sum()
 ids_modificados = df_merged[df_merged['status'] == 'modificado']['id'].tolist()
 instancias_dropadas = df_merged[df_merged['status'] == 'dropado']['id'].tolist()
 
-# 6. Dataset final do Kappa
-df_kappa_final = df_merged[df_merged['status'] != 'dropado'][['id', 'texto', 'classe_voto']].rename(columns={'classe_voto': 'classe'})
-df_kappa_final['classe'] = df_kappa_final['classe'].astype(int)  # evita salvar 1.0/0.0 em vez de 1/0
-df_kappa_final.to_csv('../data/dataset_kappa_final.csv', index=False)
+# Relatório no terminal
+print(f"\n=========================================")
+print(f"📊 RESULTADO DOS COEFICIENTES KAPPA (TESTE VIA DISCO):")
+print(f" -> Kappa Fleiss Global (Todos os IDs): {kappa_global:.4f}")
+print(f" -> Kappa Fleiss Filtrado (Lido do dataset_kappa_final.csv): {kappa_filtrado:.4f}")
+print(f" -> Kappa Fleiss Sem 'Não Sei' (Lido do dataset_kappa_1vote.csv): {kappa_1vote:.4f} 🚀")
+print(f"=========================================\n")
 
-# 7. Relatório no terminal
-print("--- RELATÓRIO DE PROCESSAMENTO ---")
-print(f"• Quantidade de instâncias que geraram discordância (não unânimes entre as salvas): {total_discordaram}")
-print(f"• Quantidade de instâncias dropadas (por excesso de 'Não Sei' ou empate): {len(instancias_dropadas)}")
-print(f"• Quantidade de linhas finais salvas no dataset: {len(df_kappa_final)}")
-print(f"• Quantidade de IDs que tiveram a classe modificada em relação ao dataset_final original: {len(ids_modificados)}")
-if len(ids_modificados) > 0:
-    print(f"• Lista de IDs modificados: {ids_modificados}")
-
-# 8. Salvar Kappa e estatísticas do dataset final em JSON
-distribuicao_final = df_kappa_final['classe'].value_counts().to_dict()
-total_final = len(df_kappa_final)
-n_classe_0 = int(distribuicao_final.get(0, 0))
-n_classe_1 = int(distribuicao_final.get(1, 0))
+# Salvar estatísticas estruturadas em JSON
+distribuicao_final = df_disco_final['classe'].value_counts().to_dict()
+distribuicao_1vote = df_disco_1vote['classe'].value_counts().to_dict()
 
 estatisticas = {
     "fleiss_kappa": {
-        "valor": round(float(kappa_score), 4),
-        "instancias_usadas_no_calculo": int(linhas_validas_kappa.sum()),
-        "instancias_excluidas_por_nao_sei": int(n_excluidas_kappa)
+        "kappa_global": round(float(kappa_global), 4),
+        "kappa_filtrado_final_via_disco": round(float(kappa_filtrado), 4),
+        "kappa_strict_1vote_via_disco": round(float(kappa_1vote), 4),
+        "instancias_totais_merge": int(len(df_merged)),
+        "instancias_filtradas_final": int(len(df_disco_final)),
+        "instancias_strict_1vote": int(len(df_disco_1vote))
     },
-    "processamento": {
-        "total_instancias_apos_merge": int(len(df_merged)),
-        "instancias_discordantes": int(total_discordaram),
-        "instancias_dropadas": int(len(instancias_dropadas)),
-        "ids_dropados": [int(i) for i in instancias_dropadas],
-        "instancias_modificadas": int(len(ids_modificados)),
-        "ids_modificados": [int(i) for i in ids_modificados]
-    },
-    "dataset_final": {
-        "total_instancias": int(total_final),
+    "dataset_strict_1vote": {
+        "total_instancias": int(len(df_disco_1vote)),
         "distribuicao_classes": {
-            "classe_0": n_classe_0,
-            "classe_1": n_classe_1
-        },
-        "proporcao_classes": {
-            "classe_0": round(n_classe_0 / total_final, 4) if total_final > 0 else 0.0,
-            "classe_1": round(n_classe_1 / total_final, 4) if total_final > 0 else 0.0
+            "classe_0": int(distribuicao_1vote.get(0, 0)),
+            "classe_1": int(distribuicao_1vote.get(1, 0))
+        }
+    },
+    "dataset_final_padrao": {
+        "total_instancias": int(len(df_disco_final)),
+        "distribuicao_classes": {
+            "classe_0": int(distribuicao_final.get(0, 0)),
+            "classe_1": int(distribuicao_final.get(1, 0))
         }
     }
 }
@@ -155,4 +178,4 @@ caminho_json = 'estatisticas_kappa.json'
 with open(caminho_json, 'w', encoding='utf-8') as f:
     json.dump(estatisticas, f, indent=4, ensure_ascii=False)
 
-print(f"\n[OK] Estatísticas salvas em: {caminho_json}")
+print(f"[OK] Teste concluído! Estatísticas salvas em: {caminho_json}")

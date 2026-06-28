@@ -176,7 +176,13 @@ class WeightedClassificationTrainer(ClassificationTrainer):
 
     def get_validator(self):
         self.loss_names = ['loss']
-        validator = CustomClassificationValidator(self.test_loader, save_dir=self.save_dir, args=copy.deepcopy(self.args))
+        args_copiados = copy.deepcopy(self.args)
+        
+        validator = CustomClassificationValidator(
+            self.test_loader, 
+            save_dir=self.save_dir, 
+            args=args_copiados
+        )
         validator.trainer = self
         return validator
 

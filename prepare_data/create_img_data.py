@@ -17,7 +17,7 @@ from gen_data_split import gen_splits_ids
 FONTE_PATH = "../unifont-15.0.04.ttf"
 RESOLUCAO = 224
 
-data_path = ".././data/dataset_kappa_final.csv"
+data_path = ".././data/dataset_kappa_1vote.csv"
 base_output_dir = f"../dataset_res{RESOLUCAO}"
 
 coluna_texto = "texto"
