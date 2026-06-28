@@ -11,23 +11,23 @@
         "activation": "relu",
         "solver": "adam",
         "batch_size": 256,
-        "max_iter": 50,
+        "max_iter": 300,
         "early_stopping": false,
         "random_state": 42
     },
     "metrics": {
         "test_split": {
-            "accuracy": 0.8552631578947368,
-            "f1_macro": 0.7704280583046825,
-            "precision_macro": 0.7776875901875901,
-            "recall_macro": 0.7639406797822639,
-            "sfw_f1": 0.9099836333878887,
-            "sfw_precision": 0.9025974025974026,
-            "sfw_recall": 0.9174917491749175,
-            "nsfw_f1": 0.6308724832214765,
-            "nsfw_precision": 0.6527777777777778,
-            "nsfw_recall": 0.6103896103896104,
-            "roc_auc": 0.9042904290429044
+            "accuracy": 0.8921052631578947,
+            "f1_macro": 0.8305766700377342,
+            "precision_macro": 0.835673909203321,
+            "recall_macro": 0.8257897218293258,
+            "sfw_f1": 0.9326765188834154,
+            "sfw_precision": 0.9281045751633987,
+            "sfw_recall": 0.9372937293729373,
+            "nsfw_f1": 0.7284768211920529,
+            "nsfw_precision": 0.7432432432432432,
+            "nsfw_recall": 0.7142857142857143,
+            "roc_auc": 0.9227208435129228
         }
     }
 }

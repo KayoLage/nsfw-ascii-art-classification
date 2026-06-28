@@ -27,7 +27,7 @@ LR0_DEFAULT     = 5e-5
 LRF             = 1e-8
 PATIENCE        = 40
 WEIGHT_DECAY    = 5e-2
-MOMENTUM        = 0.937
+MOMENTUM        = 0.9
 LABEL_SMOOTHING = 0
 
 # ======= HIPERPARÂMETROS GLOBAIS DE AUMENTAÇÃO (AUGS) ======= #
@@ -39,24 +39,10 @@ P_ERASING_GLOBAL  = 0.20
 P_ROTATE_GLOBAL   = 0.50
 P_LEVELS_GLOBAL   = 0.30
 P_EXPOSURE_GLOBAL = 0.30
+# ============================================================= #
 
 # Grid limpo focado puramente na variação da perda (Loss)
 EXPERIMENTOS = [
-     {
-        "imgsz": 224,
-        "freeze": None,
-        "lr0": 1e-4,
-        "batch": 32,
-        "loss_type": "ce",
-    },
-    
-    {
-        "imgsz": 224,
-        "freeze": 1,
-        "batch": 32,
-        "loss_type": "ce",
-    },
-    
     {
         "imgsz": 224,
         "freeze": 2,
@@ -66,7 +52,14 @@ EXPERIMENTOS = [
     
     {
         "imgsz": 224,
-        "freeze": 3,
+        "freeze": 4,
+        "batch": 32,
+        "loss_type": "ce",
+    },
+    
+    {
+        "imgsz": 224,
+        "freeze": 6,
         "batch": 32,
         "loss_type": "ce",
     },

@@ -77,6 +77,7 @@ class CustomClassificationValidator(ClassificationValidator):
             raw_model = self.trainer.model
             model_to_save = raw_model.module if hasattr(raw_model, "module") else raw_model
             torch.save({"model": copy.deepcopy(model_to_save), "train_args": vars(self.trainer.args)}, os.path.join(pasta_pesos, "best_f1.pt"))
+                        
 
         stats = super().get_stats()
         stats["fitness"] = f1_macro
