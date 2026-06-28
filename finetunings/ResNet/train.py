@@ -4,6 +4,7 @@ import os
 import sys
 import json
 import random
+import pandas as pd
 from pathlib import Path
 from datetime import datetime
 import numpy as np
@@ -336,12 +337,12 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
     
     warmup_scheduler = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs)
     ax_patience = ceil(patience/2)
-    plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=ax_patience) # inline overflow wrap fix
+    plateau_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='max', factor=0.1, patience=ax_patience)
 
     writer = SummaryWriter(log_dir=experiment_dir)
     patience_counter = 0
     best_f1_macro = -1.0
-    train_losses_history, val_losses_history = [], []
+    train_losses_history, val_losses_history, val_f1_history = [], [], []
 
     for epoch in range(1, epochs + 1):
         writer.add_scalar("Learning_Rate", optimizer.param_groups[0]['lr'], epoch)
@@ -350,6 +351,7 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         
         train_losses_history.append(train_loss)
         val_losses_history.append(val_loss)
+        val_f1_history.append(val_f1)
         
         if epoch <= warmup_epochs:
             warmup_scheduler.step()
@@ -369,6 +371,15 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
                 break
 
     plot_loss_curves(train_losses_history, val_losses_history, experiment_dir, loss_type)
+
+    # Salva histórico de métricas por época para comparação entre modelos
+    pd.DataFrame({
+        "epoch": list(range(1, len(val_f1_history) + 1)),
+        "val_f1_macro": val_f1_history,
+        "train_loss": train_losses_history,
+        "val_loss": val_losses_history,
+    }).to_csv(os.path.join(experiment_dir, "train_logs.csv"), index=False)
+
     writer.close()
     
     return experiment_dir

@@ -122,3 +122,7 @@ runs/
 inspecao_duplicatas/
 debug*
 debugs*
+
+# Fonts
+*.ttf
+*.otf

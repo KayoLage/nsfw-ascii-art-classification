@@ -1,5 +1,11 @@
 # test.py
 import os
+import sys
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
+
 import json
 import torch
 import random
@@ -8,19 +14,31 @@ from tqdm import tqdm
 from pathlib import Path
 
 from ultralytics import YOLO
-from utils import compute_core_metrics, plot_standard_confusion_matrix # 🟢 Importada a função padronizada
+from utils import compute_core_metrics, plot_standard_confusion_matrix
 from PIL import Image, ImageDraw, ImageFont
 from sklearn.metrics import confusion_matrix
 
 from set_global_seed import set_global_seed
 
-# =========================================================================
-# 📊 AVALIAÇÃO CEGA NO TESTE (LIMIAR FIXO 0.5)
-# =========================================================================
+# Adicione este import no topo do arquivo junto com os outros
+import matplotlib.pyplot as plt
+
 def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224):
 
     set_global_seed()
     
+    caminho_fonte = "../../lmroman10-regular.otf" 
+    if os.path.exists(caminho_fonte):
+        from matplotlib import font_manager
+        # Registra a fonte no gerenciador do Matplotlib
+        font_manager.fontManager.addfont(caminho_fonte)
+        prop = font_manager.FontProperties(fname=caminho_fonte)
+        # Força o Matplotlib a usar a fonte registrada por padrão
+        plt.rcParams['font.family'] = prop.get_name()
+        print(f"🎨 [FONTE] Fonte customizada aplicada com sucesso à Matriz de Confusão: {prop.get_name()}")
+    else:
+        print("⚠️ [FONTE] Arquivo de fonte não localizado para o Matplotlib. Usando fonte padrão.")
+
     model_path = os.path.join(run_path, "weights", "best_f1.pt")
 
     if not os.path.exists(model_path):
@@ -61,8 +79,11 @@ def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224)
         conf=0.0,
         device=0,
         stream=True,
-        verbose=False
+        verbose=False,
+        batch=8,
+        half=True,
     )
+
 
     preds_test_dir = os.path.join(run_path, "preds_test")
     for c in ["0", "1"]:
@@ -158,5 +179,12 @@ def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224)
     )
 
 if __name__ == "__main__":
-    RUN_PATH = "runs/run_20260616_120614_yolo26x_freeze2_res224_MELHOR"
-    run_evaluation(run_path=RUN_PATH, dataset_test_path="../../dataset_yolo_res224/test", target_threshold=0.5)
+    RUN_PATH = "runs/run_20260628_175551_yolo26x_freeze2_res224_loss_ce"
+    DATASET_TESTE = "../../dataset_res224/test"
+    
+    run_evaluation(
+        run_path=RUN_PATH, 
+        dataset_test_path=DATASET_TESTE, 
+        target_threshold=0.5,
+        imgsz=224
+    )

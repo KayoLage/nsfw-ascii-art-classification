@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 
-SEED_GLOBAL = 42
+SEED_GLOBAL = 0
 
 def set_global_seed(absolute_determinism: bool = True):
     """

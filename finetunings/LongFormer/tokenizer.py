@@ -1,4 +1,5 @@
-# -*- coding: utf-8 -*-
+# LongFormer/tokenizer.py
+
 import torch
 from transformers import AutoTokenizer
 

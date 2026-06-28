@@ -1,3 +1,4 @@
+# LongFormer/test.py
 import os
 import json
 import torch
@@ -10,7 +11,6 @@ from tqdm import tqdm
 
 from data_loader import TokenDataLoader
 from utils import compute_core_metrics, plot_standard_confusion_matrix
-
 from set_global_seed import set_global_seed
 
 def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequence_length=4096):
@@ -31,12 +31,11 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
     test_loader, train_classes = loader.get_loader('test')
     tokenizer = loader.collate_fn.tokenizer
     
-    # --- RECUPERAÇÃO DOS IDS REAIS DOS ARQUIVOS ---
-    # Identifica a lista de arquivos mapeados no dataset para extrair o id original de 'ascii_{id}.txt'
+    # --- RECUPERAÇÃO DOS IDS E CAMINHOS REAIS DOS ARQUIVOS ---
     real_ids = []
+    real_paths = []  # <--- Nova lista para guardar os caminhos absolutos dos arquivos
     try:
         dataset_obj = test_loader.dataset
-        # Tenta mapear os atributos mais comuns de caminhos em sub-datasets do PyTorch
         if hasattr(dataset_obj, 'file_paths'):
             paths = dataset_obj.file_paths
         elif hasattr(dataset_obj, 'samples'):
@@ -47,11 +46,13 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
             paths = []
             
         for p in paths:
+            real_paths.append(p)
             match = re.search(r'ascii_(\d+)\.txt', os.path.basename(p))
             real_ids.append(match.group(1) if match else None)
     except Exception as e:
         print(f"⚠️ Não foi possível mapear os IDs originais automaticamente: {e}")
         real_ids = []
+        real_paths = []
 
     # Recarrega a arquitetura e os pesos recordistas
     model = LongformerForSequenceClassification.from_pretrained(HF_PATH, num_labels=len(train_classes))
@@ -75,15 +76,32 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
             all_targets.extend(labels.cpu().numpy())
             all_class_1_probs.extend(probabilities[:, 1].cpu().numpy())
             
-            # Decodifica as sequências numéricas de volta para a arte ASCII legível original
-            for ids in batch_inputs["input_ids"]:
-                text_decoded = tokenizer.decode(ids, skip_special_tokens=True)
-                all_decoded_texts.append(text_decoded)
+            # Se não mapeou os arquivos físicos por algum motivo, usa a decodificação como Fallback de segurança
+            if not real_paths:
+                for ids in batch_inputs["input_ids"]:
+                    text_decoded = tokenizer.decode(ids, skip_special_tokens=True)
+                    all_decoded_texts.append(text_decoded)
                 
     all_targets = np.array(all_targets)
     all_class_1_probs = np.array(all_class_1_probs)
     final_preds = (all_class_1_probs >= threshold).astype(int)
     
+    # --- CARREGAMENTO DO TEXTO BRUTO ORIGINAL ---
+    # Se o mapeamento de arquivos funcionou perfeitamente, lemos o arquivo original do disco
+    if real_paths and len(real_paths) == len(all_targets):
+        print("💾 Carregando os textos originais direto do disco para preservar a ASCII Art intacta...")
+        for p in real_paths:
+            with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                all_decoded_texts.append(f.read())
+    elif real_paths:
+        print("⚠️ Desalinhamento detectado entre os caminhos físicos e o número de predições. Usando fallback por tokens.")
+        # Se o tamanho não bater por conta de drop_last do batch, re-executa a decodificação via tokens de segurança
+        all_decoded_texts = []
+        with torch.no_grad():
+            for batch_inputs, _ in test_loader:
+                for ids in batch_inputs["input_ids"]:
+                    all_decoded_texts.append(tokenizer.decode(ids, skip_special_tokens=True))
+
     txt_preds_dir = os.path.join(run_path, "preds_txt_test")
     os.makedirs(txt_preds_dir, exist_ok=True)
     
@@ -91,14 +109,10 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
         gt_class = all_targets[idx]
         pred_class = final_preds[idx]
         
-        # Calcula a confiança com base na classe predita
         prob_class_1 = all_class_1_probs[idx]
         conf = prob_class_1 if pred_class == 1 else (1.0 - prob_class_1)
         
-        # Resgata o ID original extraído do arquivo; se falhar, usa o índice atual como fallback seguro
         file_id = real_ids[idx] if (idx < len(real_ids) and real_ids[idx] is not None) else str(idx)
-        
-        # Nome formatado exatamente conforme solicitado
         filename = f"img_{file_id}_pred{pred_class}_gt{gt_class}_conf{conf:.4f}.txt"
         
         with open(os.path.join(txt_preds_dir, filename), "w", encoding="utf-8") as f:

@@ -7,7 +7,7 @@ from sklearn.model_selection import train_test_split
 from set_global_seed import SEED_GLOBAL
 
 # Define o caminho do JSON no mesmo diretório em que este script (gen_data_split.py) reside
-CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits_cache.json")
+CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"split{SEED_GLOBAL}_cache.json")
 
 def gen_splits_ids(data_path, train_size=0.7, val_size=0.2, test_size=0.1, seed=SEED_GLOBAL):
     """

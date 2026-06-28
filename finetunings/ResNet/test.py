@@ -1,6 +1,7 @@
 # test.py
 
 import os
+import sys
 import json
 import torch
 import random
@@ -12,6 +13,15 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 from torch.amp import autocast
 from sklearn.metrics import confusion_matrix
+
+# 1. Garante que o Python encontre o data_augs e set_global_seed na raiz (2 níveis acima)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+# 2. Garante que encontre scripts na pasta pai (1 nível acima, se necessário)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+# 3. Garante o escopo da pasta local do ResNet
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from data_loader import ASCIIDataLoader
 from utils import compute_core_metrics, plot_standard_confusion_matrix
@@ -25,6 +35,16 @@ from set_global_seed import set_global_seed
 def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resolution=None, target_threshold=0.5):
     
     set_global_seed()
+    
+    caminho_fonte = "../../lmroman10-regular.otf"
+    if os.path.exists(caminho_fonte):
+        from matplotlib import font_manager
+        font_manager.fontManager.addfont(caminho_fonte)
+        prop = font_manager.FontProperties(fname=caminho_fonte)
+        plt.rcParams['font.family'] = prop.get_name()
+        print(f"🎨 [FONTE] Fonte customizada aplicada com sucesso à Matriz de Confusão: {prop.get_name()}")
+    else:
+        print("⚠️ [FONTE] Arquivo de fonte não localizado. Usando fontes padrão do sistema.")
     
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint_path = os.path.join(run_path, f"best_model_{model_name}.pth")
@@ -51,13 +71,12 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
     # Reconstrói o esqueleto estrutural do modelo original
     model = models.get_model(model_name, weights=None)
     
-    # 🟢 ADAPTAÇÃO DINÂMICA DA CAMADA DE CLASSIFICAÇÃO (IDÊNTICO AO TRAIN.PY)
     if hasattr(model, "fc"):
         # ResNet
         num_features = model.fc.in_features
         model.fc = nn.Linear(num_features, num_classes)
     elif hasattr(model, "classifier"):
-        # MobileNetV3
+        # MobileNetV3 / EfficientNet
         num_features = model.classifier[-1].in_features
         model.classifier[-1] = nn.Linear(num_features, num_classes)
     else:
@@ -182,3 +201,22 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
     del model
     torch.cuda.empty_cache()
     return test_res["f1_macro"]
+
+if __name__ == "__main__":
+    # Certifique-se de validar se este nome de pasta de run existe exatamente no seu disco
+    RUN_PATH = "runs/resnet50/run_20260628_164112_unfreeze-1_bs16_lr0.0003_loss_ce"
+    DATASET_PATH = "../../dataset_res224"
+    
+    MODEL_NAME = "resnet50"
+    IMG_RES = 224
+    FIXED_RES = (IMG_RES, IMG_RES)
+    LOSS_TYPE = "ce"
+
+    f1_final = run_evaluation(
+        run_path=RUN_PATH,
+        dataset_path=DATASET_PATH,
+        model_name=MODEL_NAME,
+        loss_type=LOSS_TYPE,
+        fixed_resolution=FIXED_RES,
+        target_threshold=0.5
+    )

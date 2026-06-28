@@ -38,11 +38,11 @@ python main.py
 cd ..
 echo "--------------------------------------------------"
 
-echo "[$(date +'%H:%M:%S')] Entrando em LongFormer/ e iniciando main.py..."
-cd LongFormer
-python main.py
-cd ..
-echo "--------------------------------------------------"
+#echo "[$(date +'%H:%M:%S')] Entrando em LongFormer/ e iniciando main.py..."
+#cd LongFormer
+#python main.py
+#cd ..
+#echo "--------------------------------------------------"
 
 
 echo "=================================================="

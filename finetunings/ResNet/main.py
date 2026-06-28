@@ -45,29 +45,32 @@ TRANSLATE         = 0.00
 # ============================================================= #
 
 EXPERIMENTOS = [
-    
-    # MOBILENET_V3_LARGE
     {
         "model_name": "mobilenet_v3_large", 
         "unfreeze": -1, 
         "batch": 32, 
-        "lr": 5e-4,
+        "lr": 3e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
         "img_res": 224,
-        "loss_type": "focal",
-        "alpha_focal:" 0.25,
-        "gamma_focal:" 2.00,
+        "loss_type": "ce",
     },
-    
-    # RESNET50
+
     {
         "model_name": "resnet50", 
         "unfreeze": -1, 
         "batch": 32, 
-        "lr": 5e-4,
+        "lr": 3e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
         "img_res": 224,
-        "loss_type": "focal",
-        "alpha_focal:" 0.25,
-        "gamma_focal:" 2.00,
+        "loss_type": "ce",
+    },
+
+
+    {
+        "model_name": "resnet50", 
+        "unfreeze": -1, 
+        "batch": 32, 
+        "lr": 5e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
+        "img_res": 224,
+        "loss_type": "ce",
     },
     
 ]

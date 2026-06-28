@@ -85,6 +85,11 @@ def apply_letterbox(img_proporcional, target_size=224):
 # PIPELINE DE PREPARAÇÃO SINCRONIZADO
 # ==========================================
 def pipeline_preparacao_imgs():
+    
+    if os.path.exists(base_output_dir):
+        print(f"O diretório '{base_output_dir}' já existe. Nada a fazer.")
+        return
+    
     print("Recuperando a partição de IDs (Via Cache JSON ou Regeração)...")
     train_ids, val_ids, test_ids = gen_splits_ids(
         data_path=data_path,

@@ -1,4 +1,4 @@
-# main.py
+# LongFormer/main.py
 
 import os
 import sys
@@ -27,6 +27,13 @@ LABEL_SMOOTHING     = 0
 MAX_SEQUENCE_LENGTH = 4096
 
 EXPERIMENTOS = [
+    {
+        "unfreeze": -1, 
+        "batch": 2, 
+        "lr": 1e-4, 
+        "loss_type": "ce", 
+    },
+
     {
         "unfreeze": 2, 
         "batch": 12, 

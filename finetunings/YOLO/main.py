@@ -19,7 +19,7 @@ from set_global_seed import set_global_seed
 # ============================================================ #
 MODELO_BASE     = "../../yolo26x-cls.pt"
 BATCH_SIZE      = 32
-FREEZE          = 2
+FREEZE          = None
 EPOCHS          = 150
 WARMUP_EPOCHS   = 5
 OPTIMIZER       = "AdamW"
@@ -45,21 +45,21 @@ P_EXPOSURE_GLOBAL = 0.30
 EXPERIMENTOS = [
     {
         "imgsz": 224,
-        "freeze": 3,
+        "freeze": None,
+        "lr0": 5e-5,
         "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.25,
-        "gamma_focal": 2.00,
+        "loss_type": " ce",
     }, 
+
 
     {
         "imgsz": 224,
-        "freeze": 3,
+        "freeze": None,
+        "lr0": 5e-4,
         "batch": 32,
-        "loss_type": "focal",
-        "alpha_focal": 0.60,
-        "gamma_focal": 1.50,
+        "loss_type": " ce",
     }, 
+
 ]
 
 if __name__ == "__main__":

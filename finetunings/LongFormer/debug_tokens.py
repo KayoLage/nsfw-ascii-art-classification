@@ -6,7 +6,7 @@ from data_loader import TokenDataLoader
 if __name__ == "__main__":
     DATASET_PATH = '../../dataset_txt'
     BATCH_SIZE = 4
-    MAX_SEQUENCE_LENGTH = 2048       
+    MAX_SEQUENCE_LENGTH = 4096       
 
     print("Inicializando o SEU DataLoader real...")
     loader = TokenDataLoader(

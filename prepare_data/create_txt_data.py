@@ -22,7 +22,11 @@ def prepare_ascii_data(csv_path, output_base_dir, text_column="texto", id_column
     
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"O arquivo {csv_path} nao foi encontrado. Verifique o caminho.")
-        
+    
+    if os.path.exists(output_base_dir):
+        print(f"O diretório '{output_base_dir}' já existe. Nada a fazer.")
+        return
+    
     df = pd.read_csv(csv_path)
     
     # Tenta identificar a coluna de label automaticamente

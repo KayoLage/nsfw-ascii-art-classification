@@ -1,4 +1,4 @@
-# train.py
+# LongFormer/train.py
 
 import os
 import sys
@@ -6,6 +6,7 @@ import json
 import time
 import warnings
 import random
+import pandas as pd
 from datetime import datetime
 import numpy as np
 import torch
@@ -27,13 +28,24 @@ from set_global_seed import set_global_seed, SEED_GLOBAL
 warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missing from font.*")
 
 def configure_encoder_freezing(model, unfreeze_layers):
+    # Por padrão, congela tudo primeiro
     for param in model.parameters():
         param.requires_grad = False
         
     encoder_layers = model.longformer.encoder.layer
     num_layers = len(encoder_layers)
     
-    if unfreeze_layers > 0:
+    # Se for -1, ativa TODAS as camadas (Treinamento From Scratch)
+    if unfreeze_layers == -1:
+        print(f"\n🔓 [TRANSFORMER] Descongelando TODO o modelo (-1 detectado). Treinando From Scratch todas as {num_layers} camadas!")
+        for layer in encoder_layers:
+            for param in layer.parameters():
+                param.requires_grad = True
+        # Descongela também os embeddings (essencial para treinar do zero)
+        for param in model.longformer.embeddings.parameters():
+            param.requires_grad = True
+            
+    elif unfreeze_layers > 0:
         print(f"\n🔓 [TRANSFORMER] Descongelando as {unfreeze_layers} últimas camadas do Encoder:")
         for i in range(min(unfreeze_layers, num_layers)):
             layer_idx = -(i + 1)
@@ -185,7 +197,7 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
     writer = SummaryWriter(log_dir=experiment_dir)
     patience_counter = 0
     best_f1_macro = 0.0
-    history_epochs, history_train_loss, history_val_loss = [], [], []
+    history_epochs, history_train_loss, history_val_loss, val_f1_history = [], [], [], []
 
     print("➔" * 70)
     print(f"🔬 DISPARANDO EXP LONGFORMER | LOSS: {loss_type.upper()} | UNFREEZE LAYERS: {unfreeze_layers}")
@@ -206,6 +218,7 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
             history_epochs.append(epoch)
             history_train_loss.append(train_loss)
             history_val_loss.append(val_loss)
+            val_f1_history.append(val_f1)
             
             if epoch <= warmup_epochs:
                 scheduler_warmup.step()
@@ -240,6 +253,14 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
         plt.tight_layout()
         plt.savefig(os.path.join(experiment_dir, "loss_training_validation.png"), dpi=150)
         plt.close()
+
+        # Salva histórico de métricas por época para comparação entre modelos
+        pd.DataFrame({
+            "epoch": history_epochs,
+            "val_f1_macro": val_f1_history,
+            "train_loss": history_train_loss,
+            "val_loss": history_val_loss,
+        }).to_csv(os.path.join(experiment_dir, "train_logs.csv"), index=False)
 
     json_path = os.path.join(experiment_dir, "train_hyperparameters.json")
     with open(json_path, "w", encoding="utf-8") as f:
