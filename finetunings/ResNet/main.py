@@ -45,6 +45,27 @@ TRANSLATE         = 0.00
 # ============================================================= #
 
 EXPERIMENTOS = [
+    
+    # MOBILENET_V3_LARGE
+    {
+        "model_name": "mobilenet_v3_large", 
+        "unfreeze": -1, 
+        "batch": 32, 
+        "lr": 5e-4,
+        "img_res": 224,
+        "loss_type": "ce"
+    },
+    
+    # MOBILENET_V3_LARGE
+    {
+        "model_name": "mobilenet_v3_large", 
+        "unfreeze": 10, 
+        "batch": 32, 
+        "lr": 8e-5,
+        "img_res": 224,
+        "loss_type": "ce"
+    },
+    
     # RESNET50
     {
         "model_name": "resnet50", 
@@ -53,7 +74,7 @@ EXPERIMENTOS = [
         "lr": 5e-4,
         "img_res": 224,
         "loss_type": "ce"
-    }
+    },
 ]
 
 if __name__ == "__main__":

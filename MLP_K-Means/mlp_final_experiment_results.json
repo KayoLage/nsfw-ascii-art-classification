@@ -1,0 +1,33 @@
+{
+    "experiment_metadata": {
+        "architecture": "HOG_Features_MLP_Final_Run",
+        "dataset_source": "dataset_txt",
+        "description": "Treinado com o conjunto unificado de Treino + Validação"
+    },
+    "hyperparameters": {
+        "hidden_layer_sizes": [
+            128
+        ],
+        "activation": "relu",
+        "solver": "adam",
+        "batch_size": 256,
+        "max_iter": 50,
+        "early_stopping": false,
+        "random_state": 42
+    },
+    "metrics": {
+        "test_split": {
+            "accuracy": 0.8552631578947368,
+            "f1_macro": 0.7704280583046825,
+            "precision_macro": 0.7776875901875901,
+            "recall_macro": 0.7639406797822639,
+            "sfw_f1": 0.9099836333878887,
+            "sfw_precision": 0.9025974025974026,
+            "sfw_recall": 0.9174917491749175,
+            "nsfw_f1": 0.6308724832214765,
+            "nsfw_precision": 0.6527777777777778,
+            "nsfw_recall": 0.6103896103896104,
+            "roc_auc": 0.9042904290429044
+        }
+    }
+}

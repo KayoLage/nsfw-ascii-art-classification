@@ -42,12 +42,35 @@ P_EXPOSURE_GLOBAL = 0.30
 
 # Grid limpo focado puramente na variação da perda (Loss)
 EXPERIMENTOS = [
+     {
+        "imgsz": 224,
+        "freeze": None,
+        "lr0": 1e-4,
+        "batch": 32,
+        "loss_type": "ce",
+    },
+    
+    {
+        "imgsz": 224,
+        "freeze": 1,
+        "batch": 32,
+        "loss_type": "ce",
+    },
+    
     {
         "imgsz": 224,
         "freeze": 2,
         "batch": 32,
         "loss_type": "ce",
     },
+    
+    {
+        "imgsz": 224,
+        "freeze": 3,
+        "batch": 32,
+        "loss_type": "ce",
+    },
+    
 ]
 
 if __name__ == "__main__":
