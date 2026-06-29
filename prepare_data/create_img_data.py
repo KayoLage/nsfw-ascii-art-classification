@@ -15,7 +15,7 @@ from gen_data_split import gen_splits_ids
 # CONFIGURAÇÕES DE PATH E DIMENSÕES
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
-RESOLUCAO = None  # Defina como None, 0 ou negativo para manter a resolução original
+RESOLUCAO = 224  # Defina como None, 0 ou negativo para manter a resolução original
 
 # Define dinamicamente o nome da pasta de saída com base na resolução
 if RESOLUCAO is None or RESOLUCAO <= 0:

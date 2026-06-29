@@ -1,5 +1,12 @@
 # LongFormer/test.py
 import os
+import sys
+# Garante que o Python encontre o utils.py localizado na pasta pai (finetunings/)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+# Garante que o Python encontre o set_global_seed.py na raiz do projeto (dois níveis acima)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+
+
 import json
 import torch
 import numpy as np
@@ -33,7 +40,7 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
     
     # --- RECUPERAÇÃO DOS IDS E CAMINHOS REAIS DOS ARQUIVOS ---
     real_ids = []
-    real_paths = []  # <--- Nova lista para guardar os caminhos absolutos dos arquivos
+    real_paths = []  
     try:
         dataset_obj = test_loader.dataset
         if hasattr(dataset_obj, 'file_paths'):
@@ -47,8 +54,12 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
             
         for p in paths:
             real_paths.append(p)
-            match = re.search(r'ascii_(\d+)\.txt', os.path.basename(p))
-            real_ids.append(match.group(1) if match else None)
+            # Proteção: só tenta extrair o ID numérico se p for uma string curta de caminho de arquivo
+            if isinstance(p, str) and len(p) < 255:
+                match = re.search(r'ascii_(\d+)\.txt', os.path.basename(p))
+                real_ids.append(match.group(1) if match else None)
+            else:
+                real_ids.append(None)
     except Exception as e:
         print(f"⚠️ Não foi possível mapear os IDs originais automaticamente: {e}")
         real_ids = []
@@ -86,16 +97,20 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
     all_class_1_probs = np.array(all_class_1_probs)
     final_preds = (all_class_1_probs >= threshold).astype(int)
     
-    # --- CARREGAMENTO DO TEXTO BRUTO ORIGINAL ---
-    # Se o mapeamento de arquivos funcionou perfeitamente, lemos o arquivo original do disco
+    # --- CARREGAMENTO DO TEXTO BRUTO ORIGINAL (CORRIGIDO) ---
     if real_paths and len(real_paths) == len(all_targets):
-        print("💾 Carregando os textos originais direto do disco para preservar a ASCII Art intacta...")
-        for p in real_paths:
-            with open(p, "r", encoding="utf-8", errors="ignore") as f:
-                all_decoded_texts.append(f.read())
+        # Verifica rigorosamente se o elemento é um caminho válido de string no disco de tamanho aceitável
+        if isinstance(real_paths[0], str) and len(real_paths[0]) < 255 and os.path.exists(real_paths[0]) and os.path.isfile(real_paths[0]):
+            print("💾 Carregando os textos originais direto do disco para preservar a ASCII Art intacta...")
+            for p in real_paths:
+                with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                    all_decoded_texts.append(f.read())
+        else:
+            print("✨ Os dados em memória já correspondem ao texto bruto das artes ASCII! Ignorando leitura de disco...")
+            all_decoded_texts = real_paths
+            
     elif real_paths:
         print("⚠️ Desalinhamento detectado entre os caminhos físicos e o número de predições. Usando fallback por tokens.")
-        # Se o tamanho não bater por conta de drop_last do batch, re-executa a decodificação via tokens de segurança
         all_decoded_texts = []
         with torch.no_grad():
             for batch_inputs, _ in test_loader:
@@ -155,3 +170,16 @@ def run_evaluation(run_path, dataset_path, loss_type, threshold=0.5, max_sequenc
     del model
     torch.cuda.empty_cache()
     return test_res["f1_macro"]
+
+if __name__ == "__main__":
+    # Configure os caminhos na mão aqui se preferir rodar direto pela IDE:
+    MINHA_RUN = "./runs/run_20260629_013208_unfreeze2_bs16_lr5e-05_loss_ce"
+    MEU_DATASET = "../../dataset_txt"
+    
+    run_evaluation(
+        run_path=MINHA_RUN,
+        dataset_path=MEU_DATASET,
+        loss_type="cross_entropy",
+        threshold=0.5,
+        max_sequence_length=4096
+    )

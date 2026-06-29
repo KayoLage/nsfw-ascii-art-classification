@@ -47,8 +47,10 @@ def ajustar_modelo_por_dominio(model_path, dominio):
             print(f"\n🔄 [ROUTER] Domínio VISUAL detectado, mas o modelo fornecido ('{model_path}') é de texto puro.")
             if "qwen2.5" in model_lower:
                 novo_modelo = "Qwen/Qwen2.5-VL-7B-Instruct"
+                print('Usando modelo Qwen2.5')
             elif "qwen2" in model_lower:
                 novo_modelo = "Qwen/Qwen2-VL-7B-Instruct"
+                print('Usando modelo Qwen2.0')
             else:
                 novo_modelo = "Qwen/Qwen2.5-VL-7B-Instruct"
             print(f"👉 Redirecionando automaticamente para o VLM nativo: {novo_modelo}\n")
