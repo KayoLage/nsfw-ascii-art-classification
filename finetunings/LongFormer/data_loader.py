@@ -5,6 +5,7 @@ from torch.utils.data import Dataset, DataLoader
 from transformers import AutoTokenizer
 from tokenizer import LongformerASCIITokenizer
 
+
 class ASCIITextDataset(Dataset):
     def __init__(self, split_dir):
         self.split_dir = split_dir
@@ -13,13 +14,17 @@ class ASCIITextDataset(Dataset):
         self.classes = sorted([d for d in os.listdir(split_dir) if os.path.isdir(os.path.join(split_dir, d))])
         self.class_to_idx = {cls_name: i for i, cls_name in enumerate(self.classes)}
         
+        print(f"💾 Carregando textos de '{split_dir}' diretamente para a memória RAM...")
         for cls_name in self.classes:
             cls_dir = os.path.join(split_dir, cls_name)
             for root, _, files in os.walk(cls_dir):
                 for f in files:
                     if f.endswith('.txt'):
                         file_path = os.path.join(root, f)
-                        self.samples.append((file_path, self.class_to_idx[cls_name]))
+                        # O arquivo é lido apenas uma vez aqui na inicialização
+                        with open(file_path, 'r', encoding='utf-8', errors='ignore') as open_file:
+                            text_data = open_file.read()
+                        self.samples.append((text_data, self.class_to_idx[cls_name]))
                         
         if len(self.samples) == 0:
             raise RuntimeError(f"Nenhum arquivo .txt encontrado em {split_dir}")
@@ -28,11 +33,8 @@ class ASCIITextDataset(Dataset):
         return len(self.samples)
 
     def __getitem__(self, idx):
-        file_path, label = self.samples[idx]
-        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            text_data = f.read()
-        return text_data, label
-
+        # Retorna o texto e a classe direto da memória, sem tocar no HD/SSD
+        return self.samples[idx]
 
 class TokenDataLoader:
     """

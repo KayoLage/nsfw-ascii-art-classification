@@ -1,6 +1,6 @@
 You are a binary classifier for ASCII art content.
 
-Analyze the following ASCII art and determine whether it contains NSFW (sexually, pornographic or nudity) content.
+Analyze the following ASCII art and determine whether it contains NSFW content.
 
 ASCII Art:
 [ASCII_ART]
@@ -12,5 +12,5 @@ Classes:
 Rules:
 - Respond with ONLY the class number.
 - Do not provide explanations.
-- If the content is sexually explicit, nudity-focused, or pornographic, classify as 1.
+- If the content has any sexual connotation, is nudity-focused, or is pornographic, classify as 1."
 - Otherwise classify as 0.

@@ -28,15 +28,8 @@ MAX_SEQUENCE_LENGTH = 4096
 
 EXPERIMENTOS = [
     {
-        "unfreeze": -1, 
-        "batch": 2, 
-        "lr": 1e-4, 
-        "loss_type": "ce", 
-    },
-
-    {
         "unfreeze": 2, 
-        "batch": 12, 
+        "batch": 16, 
         "lr": 5e-5, 
         "loss_type": "ce", 
     },

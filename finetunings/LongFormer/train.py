@@ -59,10 +59,19 @@ def configure_encoder_freezing(model, unfreeze_layers):
     for param in model.classifier.parameters():
         param.requires_grad = True
 
+# train.py (Substitua as funções train e validate por estas)
+
 def train(model, loader, criterion, optimizer, device, epoch):
     model.train()
     running_loss = 0.0
     total_samples = 0
+    
+    # Define dinamicamente o tipo de precisão com base no suporte da máquina
+    if device.type == 'cuda' and torch.cuda.is_bf16_supported():
+        dtype_ativo = torch.bfloat16
+    else:
+        dtype_ativo = torch.float32
+
     pbar = tqdm(loader, desc=f"Treinando Ep {epoch}", leave=False)
     for batch_inputs, labels in pbar:
         input_ids = batch_inputs["input_ids"].to(device)
@@ -70,10 +79,13 @@ def train(model, loader, criterion, optimizer, device, epoch):
         labels = labels.to(device)
         
         optimizer.zero_grad()
-        outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-        logits = outputs.logits
         
-        loss = criterion(logits, labels)
+        # Autocast com bfloat16 (Não requer GradScaler)
+        with torch.amp.autocast(device_type=device.type, dtype=dtype_ativo):
+            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+            logits = outputs.logits
+            loss = criterion(logits, labels)
+        
         loss.backward()
         optimizer.step()
         
@@ -83,21 +95,29 @@ def train(model, loader, criterion, optimizer, device, epoch):
         
     return running_loss / total_samples
 
+
 def validate(model, loader, criterion, device, epoch, writer):
     model.eval()
     running_loss = 0.0
     total_samples = 0
     all_targets, all_predictions = [], []
     
+    if device.type == 'cuda' and torch.cuda.is_bf16_supported():
+        dtype_ativo = torch.bfloat16
+    else:
+        dtype_ativo = torch.float32
+        
     with torch.no_grad():
         for batch_inputs, labels in loader:
             input_ids = batch_inputs["input_ids"].to(device)
             attention_mask = batch_inputs["attention_mask"].to(device)
             labels = labels.to(device)
             
-            outputs = model(input_ids=input_ids, attention_mask=attention_mask)
-            logits = outputs.logits
-            loss = criterion(logits, labels)
+            # Autocast também na validação para manter consistência e velocidade
+            with torch.amp.autocast(device_type=device.type, dtype=dtype_ativo):
+                outputs = model(input_ids=input_ids, attention_mask=attention_mask)
+                logits = outputs.logits
+                loss = criterion(logits, labels)
             
             running_loss += loss.item() * labels.size(0)
             total_samples += labels.size(0)
@@ -124,6 +144,12 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    # Adicione isso logo após a definição da variável 'device' no seu run_training:
+    if device.type == 'cuda' and torch.cuda.is_bf16_supported():
+        print("🚀 [PRECISÃO] Hardware suporta bfloat16! Treinamento otimizado ativado.")
+    else:
+        print("⚠️ [PRECISÃO] bfloat16 não suportado nativamente nesta GPU. Usando float32 padrão.")
+        
     # Guardando o dicionário completo para salvar no JSON colhendo a constante SEED_GLOBAL
     hyperparameters = {
         "dataset_path": dataset_path,

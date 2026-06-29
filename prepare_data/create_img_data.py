@@ -15,10 +15,15 @@ from gen_data_split import gen_splits_ids
 # CONFIGURAÇÕES DE PATH E DIMENSÕES
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
-RESOLUCAO = 224
+RESOLUCAO = None  # Defina como None, 0 ou negativo para manter a resolução original
+
+# Define dinamicamente o nome da pasta de saída com base na resolução
+if RESOLUCAO is None or RESOLUCAO <= 0:
+    base_output_dir = "../dataset_resOriginal"
+else:
+    base_output_dir = f"../dataset_res{RESOLUCAO}"
 
 data_path = ".././data/dataset_kappa_1vote.csv"
-base_output_dir = f"../dataset_res{RESOLUCAO}"
 
 coluna_texto = "texto"
 coluna_classe = "classe"
@@ -49,7 +54,9 @@ def text_to_img_proporcional(texto, tamanho_fonte=16):
     altura_img = len(linhas) * altura_real_linha
 
     if largura_img == 0 or altura_img == 0:
-        return Image.new("L", (RESOLUCAO, RESOLUCAO), color=0)
+        # Fallback de segurança caso a resolução seja inválida/None
+        fallback_res = RESOLUCAO if (RESOLUCAO is not None and RESOLUCAO > 0) else 224
+        return Image.new("L", (fallback_res, fallback_res), color=0)
 
     imagem = Image.new("L", (largura_img, altura_img), color=0)
     draw = ImageDraw.Draw(imagem)
@@ -105,7 +112,11 @@ def pipeline_preparacao_imgs():
 
     print("Carregando o dataset original...")
     df = pd.read_csv(data_path)
-    print(f'Fazendo dataset com resolução quadrada fixa: {RESOLUCAO}x{RESOLUCAO}')
+    
+    if RESOLUCAO is None or RESOLUCAO <= 0:
+        print('Fazendo dataset com a resolução proporcional original (Sem Letterbox)')
+    else:
+        print(f'Fazendo dataset com resolução quadrada fixa: {RESOLUCAO}x{RESOLUCAO}')
     
     # Higienização estrita idêntica
     df = df.dropna(subset=[coluna_texto, coluna_classe, coluna_id])
@@ -121,7 +132,7 @@ def pipeline_preparacao_imgs():
         for c in ["0", "1"]:
             os.makedirs(os.path.join(base_output_dir, s, c), exist_ok=True)
 
-    print("\nIniciando renderização isotrópica (Letterbox) e distribuição nas pastas...")
+    print("\nIniciando processamento das imagens e distribuição nas pastas...")
     for idx, row in tqdm(df.iterrows(), total=len(df), desc="Renderizando Imagens"):
         img_pure = text_to_img_proporcional(row[coluna_texto], tamanho_fonte=16)
 
@@ -129,7 +140,11 @@ def pipeline_preparacao_imgs():
             print("Execução interrompida por falta da fonte.")
             return
 
-        img_yolo = apply_letterbox(img_pure, target_size=RESOLUCAO)
+        # Condicional para aplicar Letterbox ou manter a resolução original
+        if RESOLUCAO is None or RESOLUCAO <= 0:
+            img_final = img_pure.convert("RGB")
+        else:
+            img_final = apply_letterbox(img_pure, target_size=RESOLUCAO)
 
         id_real = int(row[coluna_id])
         split_atual = id_to_split[id_real]
@@ -137,9 +152,10 @@ def pipeline_preparacao_imgs():
         
         nome_arquivo = f"img_{id_real:04d}.png"
         caminho_salvamento = os.path.join(base_output_dir, split_atual, classe_atual, nome_arquivo)
-        img_yolo.save(caminho_salvamento)
+        img_final.save(caminho_salvamento)
 
-    print("\n" + "=" * 50 + "\n🚀 Imagens Quadradas com Letterbox Finalizadas com Sucesso!\n" + "=" * 50)
+    sucesso_msg = "Imagens Originais Salvas" if (RESOLUCAO is None or RESOLUCAO <= 0) else "Imagens Quadradas com Letterbox"
+    print("\n" + "=" * 50 + f"\n🚀 {sucesso_msg} Finalizadas com Sucesso!\n" + "=" * 50)
 
 
 if __name__ == "__main__":

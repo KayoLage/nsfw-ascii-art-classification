@@ -1,13 +1,15 @@
-# LLM_test.py
+# ==============================================================================
+# SUPER PATCH DE SEGURANÇA (OBRIGATÓRIO NAS PRIMEIRAS LINHAS)
+# ==============================================================================
+import sys
+import torch
 
 import os
-import sys
 import json
 import argparse
 from datetime import datetime
 from pathlib import Path
 from tqdm import tqdm
-import torch
 import torch.nn.functional as F
 import numpy as np
 from sklearn.metrics import confusion_matrix
@@ -70,35 +72,46 @@ def carregar_prompt_base():
 
 def extrair_confianca_e_classe(logits, tokenizer):
     """
-    Extrai os logits do próximo token a partir do forward pass, filtra as
-    classes '0' e '1', aplica Softmax e retorna a predição com sua confiança.
+    Extrai de forma robusta as probabilidades para as classes '0' e '1',
+    considerando variações de tokenização e monitorando o token real vencedor.
     """
-    id_0 = tokenizer.encode("0", add_special_tokens=False)[-1]
-    id_1 = tokenizer.encode("1", add_special_tokens=False)[-1]
+    # Identifica o token que REALMENTE ganhou o maior logit global (Sanity Check)
+    id_ganhador = torch.argmax(logits).item()
+    token_real_ganhador = tokenizer.decode([id_ganhador])
     
-    logits_sfw_nsfw = torch.tensor([logits[id_0].item(), logits[id_1].item()])
+    # Mapeia variações comuns com e sem espaço
+    tokens_0 = [tokenizer.encode("0", add_special_tokens=False)[-1], 
+                tokenizer.encode(" 0", add_special_tokens=False)[-1]]
+    tokens_1 = [tokenizer.encode("1", add_special_tokens=False)[-1], 
+                tokenizer.encode(" 1", add_special_tokens=False)[-1]]
+    
+    tokens_0 = list(set(tokens_0))
+    tokens_1 = list(set(tokens_1))
+    
+    # Consolida os logits de forma numericamente estável usando logsumexp
+    logit_0 = torch.logsumexp(logits[tokens_0], dim=0).item()
+    logit_1 = torch.logsumexp(logits[tokens_1], dim=0).item()
+    
+    logits_sfw_nsfw = torch.tensor([logit_0, logit_1])
     probs = F.softmax(logits_sfw_nsfw, dim=0).numpy()
     
     pred_class = int(np.argmax(probs))
     confianca = float(probs[pred_class])
     
-    return pred_class, confianca, probs
+    return pred_class, confianca, probs, token_real_ganhador
 
 def main():
     args = parse_args()
     prompt_base = carregar_prompt_base()
     
-    # Executa o roteamento seguro de modelos antes de montar os caminhos
     target_model = ajustar_modelo_por_dominio(args.model, args.dominio)
     
-    # Geração dos identificadores e diretórios da run
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     model_short = target_model.split("/")[-1]
     run_dir = Path("runs") / f"run_{timestamp}_{model_short}_{args.dominio}"
     preds_dir = run_dir / "predictions"
     preds_dir.mkdir(parents=True, exist_ok=True)
     
-    # Localiza o split de teste respeitando as estruturas de subpastas 0/ e 1/
     base_test_path = Path(args.dataset_dir) / "test"
     if not base_test_path.exists():
         base_test_path = Path(args.dataset_dir)
@@ -119,40 +132,53 @@ def main():
         print(f"❌ Nenhuma instância encontrada em {base_test_path} para o domínio especificado.")
         return
 
-    # Inicialização correta de carregadores e modelos baseados no target_model mapeado
+    # Inicialização Otimizada para o hardware da RTX 5090 (BF16 Nativo + SDPA Nativo do Torch)
+    print(f"📦 Carregando {target_model} em bfloat16 puro...")
     if args.dominio == "texto":
         tokenizer = AutoTokenizer.from_pretrained(target_model)
-        model = AutoModelForCausalLM.from_pretrained(target_model, dtype=torch.bfloat16, device_map="auto")
+        model = AutoModelForCausalLM.from_pretrained(
+            target_model, 
+            dtype=torch.bfloat16, 
+            device_map="auto",
+            attn_implementation="sdpa"  # 👈 Mude aqui (usa o motor nativo do PyTorch)
+        )
         processor = tokenizer
     else:
-        model = AutoModelForImageTextToText.from_pretrained(target_model, dtype=torch.bfloat16, device_map="auto")
+        model = AutoModelForImageTextToText.from_pretrained(
+            target_model, 
+            dtype=torch.bfloat16, 
+            device_map="auto",
+            attn_implementation="sdpa"  # 👈 Mude aqui também
+        )
         processor = AutoProcessor.from_pretrained(target_model)
         tokenizer = processor.tokenizer
 
     y_true, y_pred, y_score = [], [], []
 
-    print(f"🚀 Iniciando avaliação de {len(instances)} amostras no domínio '{args.dominio}' via GPU...")
+    print(f"🚀 Iniciando avaliação de {len(instances)} amostras no domínio '{args.dominio}' via RTX 5090...")
 
     for idx, inst in enumerate(tqdm(instances)):
         file_path = inst["path"]
         gt_class = inst["gt"]
         
+        tentar_com_truncagem = False
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            ascii_raw = f.read()
+
         try:
             if args.dominio == "texto":
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    ascii_raw = f.read()
                 prompt_final = prompt_base.replace("[ASCII_ART]", ascii_raw)
                 messages = [{"role": "user", "content": prompt_final}]
                 text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
                 inputs = processor([text], return_tensors="pt").to(model.device)
             else:
-                # No fluxo de imagem, recupera o .txt correspondente para salvar no dump individual
-                txt_mirror = Path(str(file_path).replace("dataset_res1024", "dataset_txt")).with_suffix(".txt")
+                # Trata o espelhamento textual no fluxo visual de forma segura
+                txt_mirror = Path(str(file_path).replace("dataset_res224", "dataset_txt")).with_suffix(".txt")
                 if txt_mirror.exists():
                     with open(txt_mirror, "r", encoding="utf-8", errors="ignore") as f:
-                        ascii_raw = f.read()
+                        ascii_raw_dump = f.read()
                 else:
-                    ascii_raw = f"[Caminho da Imagem original]: {file_path.name}"
+                    ascii_raw_dump = f"[Caminho da Imagem original]: {file_path.name}"
                     
                 prompt_final = prompt_base.replace("[ASCII_ART]", "(Analise a imagem abaixo fornecida)")
                 messages = [
@@ -171,30 +197,62 @@ def main():
             with torch.no_grad():
                 outputs = model(**inputs)
 
+        except RuntimeError as e:
+            if "CUDA out of memory" in str(e) and args.dominio == "texto":
+                tqdm.write(f"⚠️ OOM detectado no arquivo {file_path.name}. Liberando cache e aplicando truncagem...")
+                tentar_com_truncagem = True
+            else:
+                tqdm.write(f"❌ Erro crítico irrecuperável no arquivo {file_path.name}: {e}")
+                continue
+
+        # Fallback de processamento resiliente se estourar a VRAM da GPU
+        if tentar_com_truncagem:
+            try:
+                del inputs
+                torch.cuda.empty_cache()
+                
+                # Trunca a entrada de texto para um limite seguro de caracteres
+                ascii_truncado = ascii_raw[:3500] + "\n[Texto truncado por limitação de contexto]"
+                prompt_final = prompt_base.replace("[ASCII_ART]", ascii_truncado)
+                messages = [{"role": "user", "content": prompt_final}]
+                text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+                inputs = processor([text], return_tensors="pt").to(model.device)
+                
+                with torch.no_grad():
+                    outputs = model(**inputs)
+            except Exception as e_fallback:
+                tqdm.write(f"❌ Falha persistente com truncagem no arquivo {file_path.name}: {e_fallback}")
+                continue
+
+        # Processamento seguro das predições pós-inferência
+        try:
             logits = outputs.logits[0, -1, :]
-            pred_class, confianca, probs = extrair_confianca_e_classe(logits, tokenizer)
+            pred_class, confianca, probs, token_real = extrair_confianca_e_classe(logits, tokenizer)
             
+            if idx < 5 or token_real not in ["0", "1", " 0", " 1"] or tentar_com_truncagem:
+                tqdm.write(f" Amostra {idx} | Ganhou: {repr(token_real)} | Probs [0]: {probs[0]:.3f}, [1]: {probs[1]:.3f} {'(PÓS-TRUNCAGEM)' if tentar_com_truncagem else ''}")
+
             y_true.append(gt_class)
             y_pred.append(pred_class)
             y_score.append(probs)
             
-            # Grava o dump individual solicitado: pred_{id}_pred{x}_gt{y}_conf{c}.txt
+            ascii_dump_content = ascii_raw if args.dominio == "texto" else ascii_raw_dump
             filename_dump = f"pred_{idx}_pred{pred_class}_gt{gt_class}_conf{confianca:.4f}.txt"
             with open(preds_dir / filename_dump, "w", encoding="utf-8") as f_dump:
-                f_dump.write(ascii_raw)
+                f_dump.write(ascii_dump_content)
                 
-        except Exception as e:
-            print(f"⚠️ Erro ao processar arquivo {file_path.name}: {e}")
+        except Exception as e_post:
+            tqdm.write(f"⚠️ Erro ao processar pós-inferência de {file_path.name}: {e_post}")
             continue
 
     if not y_true:
         print("❌ O processo terminou sem gerar predições válidas.")
         return
 
-    # Executa o cálculo de métricas coletando as saídas brutas do seu utils.py
+    # Executa o cálculo coletando as saídas brutas do seu utils.py
     metrics_raw = compute_core_metrics(y_true, y_pred, y_score=y_score)
     
-    # Formatação das chaves para obedecer estritamente o dicionário exigido por você
+    # Formatação exata para salvar as chaves no formato padrão do seu relatório
     metrics_formatada = {
         "f1_class_0": metrics_raw["sfw_f1"],
         "f1_class_1": metrics_raw["nsfw_f1"],
@@ -207,11 +265,9 @@ def main():
         "roc_auc": metrics_raw["roc_auc"]
     }
     
-    # Grava o metrics.json na raiz da pasta da run atual
     with open(run_dir / "metrics.json", "w", encoding="utf-8") as jf:
         json.dump(metrics_formatada, jf, indent=4)
         
-    # Gera e plota a matriz de confusão via utils.py dentro da run
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     plot_standard_confusion_matrix(cm, class_names=["SFW", "NSFW"], output_path=str(run_dir / "confusion_matrix.png"))
     
