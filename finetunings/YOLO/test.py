@@ -179,7 +179,7 @@ def run_evaluation(run_path, dataset_test_path, target_threshold=0.5, imgsz=224)
     )
 
 if __name__ == "__main__":
-    RUN_PATH = "runs/run_20260628_175551_yolo26x_freeze2_res224_loss_ce"
+    RUN_PATH = "runs/run_20260628_202558_yolo26x_freezeNone_res224_loss_ce"
     DATASET_TESTE = "../../dataset_res224/test"
     
     run_evaluation(

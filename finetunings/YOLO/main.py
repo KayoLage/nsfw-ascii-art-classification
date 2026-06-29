@@ -48,7 +48,7 @@ EXPERIMENTOS = [
         "freeze": None,
         "lr0": 5e-5,
         "batch": 32,
-        "loss_type": " ce",
+        "loss_type": "ce",
     }, 
 
 
@@ -57,7 +57,7 @@ EXPERIMENTOS = [
         "freeze": None,
         "lr0": 5e-4,
         "batch": 32,
-        "loss_type": " ce",
+        "loss_type": "ce",
     }, 
 
 ]
