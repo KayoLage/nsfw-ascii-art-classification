@@ -50,16 +50,6 @@ EXPERIMENTOS = [
         "batch": 32,
         "loss_type": "ce",
     }, 
-
-
-    {
-        "imgsz": 224,
-        "freeze": None,
-        "lr0": 5e-4,
-        "batch": 32,
-        "loss_type": "ce",
-    }, 
-
 ]
 
 if __name__ == "__main__":

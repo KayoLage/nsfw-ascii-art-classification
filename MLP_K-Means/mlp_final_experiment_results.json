@@ -1,8 +1,8 @@
 {
     "experiment_metadata": {
-        "architecture": "HOG_Features_MLP_Final_Run",
+        "architecture": "HOG_Features_MLP_Fair_Comparison",
         "dataset_source": "dataset_txt",
-        "description": "Treinado com o conjunto unificado de Treino + Validação"
+        "description": "Treinado seguindo estritamente o protocolo clássico de Deep Learning (Validação de 20% isolada e ES por F1-Macro)"
     },
     "hyperparameters": {
         "hidden_layer_sizes": [
@@ -12,22 +12,25 @@
         "solver": "adam",
         "batch_size": 256,
         "max_iter": 300,
-        "early_stopping": false,
+        "epochs_executed": 147,
+        "early_stopping": true,
+        "patience": 40,
+        "monitor_metric": "val_f1_macro",
         "random_state": 0
     },
     "metrics": {
         "test_split": {
-            "accuracy": 0.9129032258064517,
-            "f1_macro": 0.8772925188019527,
-            "precision_macro": 0.8623481781376519,
-            "recall_macro": 0.8957987838584853,
-            "sfw_f1": 0.9433962264150944,
-            "sfw_precision": 0.9615384615384616,
-            "sfw_recall": 0.9259259259259259,
-            "nsfw_f1": 0.8111888111888111,
-            "nsfw_precision": 0.7631578947368421,
-            "nsfw_recall": 0.8656716417910447,
-            "roc_auc": 0.9430010441619066
+            "accuracy": 0.9064516129032258,
+            "f1_macro": 0.861203316298961,
+            "precision_macro": 0.8632016890213612,
+            "recall_macro": 0.8592531171303974,
+            "sfw_f1": 0.9404517453798767,
+            "sfw_precision": 0.9385245901639344,
+            "sfw_recall": 0.9423868312757202,
+            "nsfw_f1": 0.7819548872180451,
+            "nsfw_precision": 0.7878787878787878,
+            "nsfw_recall": 0.7761194029850746,
+            "roc_auc": 0.9433695718936184
         }
     }
 }
