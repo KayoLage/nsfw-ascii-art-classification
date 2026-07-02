@@ -92,28 +92,23 @@ class CustomClassificationValidator(ClassificationValidator):
 # 2. MOTOR MATEMÁTICO DA LOSS CUSTOMIZADA
 # ==============================================================================
 class CustomYoloLoss(torch.nn.Module):
-    def __init__(self, loss_type="ce", alpha_focal=0.25, gamma_focal=2.0,
-                 label_smoothing=0.0, class_weights=None):
+    def __init__(self, loss_type="ce", alpha_focal=0.25, gamma_focal=2.0, class_weights=None):
         super().__init__()
         self.loss_type = loss_type
         self.alpha_focal = alpha_focal
         self.gamma_focal = gamma_focal
-        self.label_smoothing = label_smoothing
 
         cw = class_weights if class_weights is not None else torch.empty(0)
         self.register_buffer("class_weights", cw, persistent=False)
 
     def _raw(self, logits, targets):
         if self.loss_type == "focal":
-            focal_fn = FocalLoss(alpha=self.alpha_focal, gamma=self.gamma_focal,
-                                 label_smoothing=self.label_smoothing)
+            focal_fn = FocalLoss(alpha=self.alpha_focal, gamma=self.gamma_focal)
             return focal_fn(logits, targets)
         elif self.loss_type == "weighted_ce":
-            return F.cross_entropy(logits, targets, weight=self.class_weights.to(logits.dtype),
-                                    label_smoothing=self.label_smoothing)
+            return F.cross_entropy(logits, targets, weight=self.class_weights.to(logits.dtype))
         else:
-            return F.cross_entropy(logits, targets, weight=None,
-                                    label_smoothing=self.label_smoothing)
+            return F.cross_entropy(logits, targets, weight=None)
 
     def forward(self, preds, batch):
         logits = preds[1] if isinstance(preds, (list, tuple)) else preds
@@ -147,7 +142,6 @@ class WeightedClassificationTrainer(ClassificationTrainer):
             loss_type=self.loss_type,
             alpha_focal=self.alpha_focal,
             gamma_focal=self.gamma_focal,
-            label_smoothing=getattr(self.args, "label_smoothing", 0.0),
             class_weights=class_weights,
         )
 

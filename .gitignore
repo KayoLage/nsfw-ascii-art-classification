@@ -100,9 +100,7 @@ Desktop.ini
 # =========================
 # Data
 # =========================
-data/
 dataset*
-*.csv
 
 # =========================
 # Temporary files
@@ -117,12 +115,11 @@ runs/
 # Weights
 *.pt
 *.pth
+*.pkl
 
-# Debugs
-inspecao_duplicatas/
-debug*
-debugs*
+# pasta de melhores modelos
+best_models/
 
 # Fonts
-*.ttf
-*.otf
+#*.ttf
+#*.otf

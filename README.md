@@ -1,15 +1,50 @@
-# *SIBIGRAPI 2026 - NFSW ASCII Art Detection*
+# Trabalho de IA - NSFW ASCII Art Detection
 
---- 
+Este repositório contém o pipeline completo de benchmark para classificar arte baseada em texto (ASCII Art) nas categorias NSFW (Not Safe For Work) ou SFW (Safe For Work). O projeto avalia e compara abordagens de Machine Learning clássico, arquiteturas de Deep Learning de Visão Computacional 2D e Transformers de Texto.
 
-### ASCII Art's classification in NFSW (Not Safe For Work) or SFW (Safe For Work)
+---
+
+### 📂 Estrutura do Repositório
+
+```text
+├── data/                      # Dados base em formato .csv
+├── prepare_data/              # Scripts de pipeline e tratamento dos dados (geração de splits, imagens e textos)
+├── finetunings/               # Pipelines de treinamento e ajuste fino das redes
+│   ├── data_augs.py           # Engine centralizada de augmentations
+│   ├── ResNet/                # Pipeline de visão para ResNet50 e MobileNetV3 Large
+│   ├── YOLO/                  # Pipeline de classificação utilizando a arquitetura YOLO
+│   └── LongFormer/            # Pipeline de NLP baseado no Longformer-base-4096
+├── LLM_test/                  # Scripts de avaliação Zero-Shot utilizando modelos Qwen2.5 (Text e VLM)
+├── reports/                   # Relatórios com os resultados e métricas sintetizadas do projeto
+├── set_global_seed.py         # Script raiz para garantia de reprodutibilidade determinística
+└── environment.yml            # Arquivo de configuração do ambiente virtual Conda
+```
 
 
-* `finetunings/`:
-    - Do finetuning of CNN's and Text models, using the ASCII data
+### 🛠️ Como Rodar
 
-* `LLM_test/`:
-    - Test different LLM's, such as *Gemini* and *ChatGPT*, in a zero-shot approach
+#### 1. Instale o Ambiente Virtual
+Para configurar todas as dependências do projeto com suporte a aceleração por hardware (CUDA), baixe o arquivo `environment.yml` presente na raiz do repositório e execute:
 
-* `prepare_data/`:
-    - Prepare data to the different finetuned models
+```
+# Cria o ambiente virtual Conda
+conda env create -f environment.yml
+
+# Ative o ambiente criado
+conda activate ascii
+```
+
+#### 2. Execute o Pipeline Completo
+O repositório possui um orquestrador em shell script que gerencia de forma automatizada o pipeline de ponta a ponta — desde a preparação dos dados até o treinamento e avaliação sequencial das arquiteturas.
+
+Para disparar todos os experimentos configurados de uma vez, basta executar:
+
+```
+chmod +x run_full_pipeline.sh # da acesso ao .sh
+run_full_pipeline.sh
+```
+
+### [Download dos modelos treinados](https://drive.google.com/drive/folders/1n0Mi-nu38PsJsegDRk0hq_9Ox5Axbbzf?usp=sharing)
+
+
+

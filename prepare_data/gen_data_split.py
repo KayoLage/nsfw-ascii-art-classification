@@ -1,21 +1,32 @@
 # gen_data_split.py
+
 import os
 import sys
+import math
 import json
 import pandas as pd
 from sklearn.model_selection import train_test_split
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from set_global_seed import SEED_GLOBAL
 
-# Define o caminho do JSON no mesmo diretório em que este script (gen_data_split.py) reside
+# Frações split
+TRAIN_SIZE = 0.7
+VAL_SIZE = 0.2
+TEST_SIZE = 0.1
+
+if not math.isclose(TRAIN_SIZE + VAL_SIZE + TEST_SIZE, 1.0):
+    raise ValueError("As frações de treino, validação e teste devem somar exatamente 1.0!")
+
+# Define o caminho do JSON no mesmo diretório em que este script reside
 CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"split{SEED_GLOBAL}_cache.json")
 
-def gen_splits_ids(data_path, train_size=0.7, val_size=0.2, test_size=0.1, seed=SEED_GLOBAL):
+def gen_splits_ids(data_path):
     """
     Retorna três listas de IDs (treino, validação e teste).
     Se o arquivo 'splits_cache.json' existir, lê diretamente dele.
-    Caso contrário (ou se for deletado), regera os splits do zero e salva o JSON.
+    Caso contrário, regera os splits do zero e salva o JSON.
     """
-    
     # 1. TENTA LER DO CACHE JSON
     if os.path.exists(CACHE_PATH):
         print(f"📦 [CACHE HITS] Carregando partições diretamente de: {CACHE_PATH}")
@@ -39,21 +50,21 @@ def gen_splits_ids(data_path, train_size=0.7, val_size=0.2, test_size=0.1, seed=
     df = df.sort_values(by=["id", "texto"]).reset_index(drop=True)
 
     # Fatiamento principal (Treino vs Bloco Temporário)
-    temp_size = round(val_size + test_size, 2)
+    temp_size = round(VAL_SIZE + TEST_SIZE, 2)
     train_df, temp_df = train_test_split(
-        df, test_size=temp_size, random_state=seed, stratify=df["classe"]
+        df, test_size=temp_size, random_state=SEED_GLOBAL, stratify=df["classe"]
     )
 
     # Fatiamento secundário (Validação vs Teste)
-    relative_test_size = round(test_size / temp_size, 2)
+    relative_test_size = round(TEST_SIZE / temp_size, 2)
     val_df, test_df = train_test_split(
         temp_df, 
         test_size=relative_test_size, 
-        random_state=seed, 
+        random_state=SEED_GLOBAL, 
         stratify=temp_df["classe"]
     )
 
-    # Converte os IDs em listas nativas do Python (essencial para serialização em JSON)
+    # Converte os IDs em listas nativas do Python
     train_ids = train_df["id"].tolist()
     val_ids = val_df["id"].tolist()
     test_ids = test_df["id"].tolist()
@@ -70,3 +81,9 @@ def gen_splits_ids(data_path, train_size=0.7, val_size=0.2, test_size=0.1, seed=
         
     print(f"💾 [CACHE SALVO] Novo arquivo de splits gravado com sucesso em: {CACHE_PATH}")
     return train_ids, val_ids, test_ids
+
+if __name__ == "__main__":
+    # Teste rápido para verificar se a função funciona corretamente
+    CSV_INPUT = ".././data/dataset_kappa_1vote.csv"
+    train_ids, val_ids, test_ids = gen_splits_ids(data_path=CSV_INPUT)
+    print(f"Treino: {len(train_ids)} | Validação: {len(val_ids)} | Teste: {len(test_ids)}")

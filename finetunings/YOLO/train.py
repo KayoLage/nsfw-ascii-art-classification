@@ -16,12 +16,15 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")
 
 from set_global_seed import set_global_seed, SEED_GLOBAL 
 
-def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yolov8n-cls.pt",
+def run_training(dataset_path="../../dataset_yolo_res224", 
+                 modelo_base="../../yolov8n-cls.pt", modelo_nome="yolov8n-cls",
+                 
                  epochs=100, warmup_epochs=3, weight_decay=5e-4, momentum=0.937,
                  imgsz=224, batch=32, optimizer="AdamW", lr0=5e-4, lrf=1e-2,
-                 freeze=None, patience=40, label_smoothing=0.0,
-                 loss_type="focal", alpha_focal=0.25, gamma_focal=2.0,
-                 H_FLIP=0.00, V_FLIP=0.00, scale=0.10, rotate_p=0.00, crop_p=(0.0, 0.00), erasing_p=0.0, levels_p=0.0, exposure_p=0.0):
+                 freeze=None, patience=40, loss_type="focal", alpha_focal=0.25, gamma_focal=2.0,
+                 
+                 H_FLIP=0.00, V_FLIP=0.00, scale=0.10, rotate_p=0.00, crop_p=(0.0, 0.00), erasing_p=0.0, 
+                 levels_p=0.0, exposure_p=0.0):
 
     if not os.path.exists(dataset_path):
         raise FileNotFoundError(f"Erro: A pasta '{dataset_path}' não foi encontrada.")
@@ -31,8 +34,8 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
     os.environ["YOLO_GAMMA_FOCAL"] = str(gamma_focal)
 
     hyperparameters = {
+        "modelo": modelo_nome,
         "dataset_path": dataset_path,
-        "modelo_base": modelo_base,
         "epochs": epochs,
         "warmup_epochs": warmup_epochs,
         "weight_decay": weight_decay,
@@ -44,7 +47,6 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
         "lrf": lrf,
         "freeze": freeze,
         "patience": patience,
-        "label_smoothing": label_smoothing,
         "loss_type": loss_type,
         "alpha_focal": alpha_focal,
         "gamma_focal": gamma_focal,
@@ -78,8 +80,6 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
 
     if loss_type == "focal":
         run_name += f"_a{alpha_focal}_g{gamma_focal}"
-    if label_smoothing != 0:
-        run_name += f"_lbSmooth{label_smoothing}"
 
     model = YOLO(modelo_base)
     
@@ -102,7 +102,6 @@ def run_training(dataset_path="../../dataset_yolo_res224", modelo_base="../../yo
         lrf=lrf,
         patience=patience,
         freeze=freeze,
-        label_smoothing=label_smoothing,
         fliplr=H_FLIP,
         flipud=V_FLIP,
         scale=scale, 

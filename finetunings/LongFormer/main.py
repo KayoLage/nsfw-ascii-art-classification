@@ -21,9 +21,8 @@ DATASET_PATH        = "../../dataset_txt"
 EPOCHS              = 150
 WARMUP_EPOCHS       = 5
 LR_DEFAULT          = 5e-5
-WEIGHT_DECAY        = 1e-2
+WEIGHT_DECAY        = 5e-2
 PATIENCE            = 40
-LABEL_SMOOTHING     = 0
 MAX_SEQUENCE_LENGTH = 4096
 
 EXPERIMENTOS = [
@@ -49,7 +48,14 @@ if __name__ == "__main__":
         alpha_focal = exp.get("alpha_focal", 0.80)
         gamma_focal = exp.get("gamma_focal", 2.0)
         
-        loss_details = f"{loss_type.upper()} (a={alpha_focal}, g={gamma_focal})" if loss_type == "focal" else "WEIGHTED CE"
+        # 🟢 Correção na árvore de exibição dos logs de Loss no terminal
+        if loss_type == "focal":
+            loss_details = f"FOCAL LOSS (alpha={alpha_focal}, gamma={gamma_focal})"
+        elif loss_type == "weighted_ce":
+            loss_details = "WEIGHTED CROSS-ENTROPY"
+        else:
+            loss_details = "CROSS-ENTROPY PADRÃO (sem ponderação)"
+
         print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] RANGER CONFIG:")
         print(f"   ➔ LOSS:     {loss_details}")
         print(f"   ➔ LR:        {lr:.2e} | BATCH: {batch} | UNFREEZE: {unfreeze}")
@@ -72,7 +78,6 @@ if __name__ == "__main__":
                 weight_decay=WEIGHT_DECAY,
                 patience=PATIENCE,
                 unfreeze_layers=unfreeze,
-                label_smoothing=LABEL_SMOOTHING,
                 max_sequence_length=MAX_SEQUENCE_LENGTH,
                 loss_type=loss_type,
                 alpha_focal=alpha_focal,
@@ -109,9 +114,6 @@ if __name__ == "__main__":
             torch.cuda.empty_cache()
             continue
 
-    # ============================================================
-    # RELATÓRIO CONSOLIDADO DO PIPELINE
-    # ============================================================
     print("\n" + "=" * 80)
     print("🏁 RESUMO FINAL DAS RODADAS EM LOTE (LONGFORMER SIBGRAPI):")
     print("=" * 80)

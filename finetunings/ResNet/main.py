@@ -4,7 +4,6 @@ import os
 import sys
 import time
 import torch
-from datetime import datetime
 
 # 1. Garante que o Python encontre o data_augs e set_global_seed na raiz (2 níveis acima)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -27,10 +26,8 @@ WARMUP_EPOCHS   = 5
 LR_DEFAULT      = 5e-5
 WEIGHT_DECAY    = 5e-2
 PATIENCE        = 40
-LABEL_SMOOTHING = 0
-DYNAMIC_JITTER  = 0.15
-alpha_focal     = 0.25
-gamma_focal     = 2.0
+ALPHA_FOCAL     = 0.25
+GAMMA_FOCAL     = 2.0
 
 # ======= HIPERPARÂMETROS GLOBAIS DE AUMENTAÇÃO (AUGS) ======= #
 H_FLIP_GLOBAL     = 0.50
@@ -41,34 +38,24 @@ P_ERASING_GLOBAL  = 0.20          # Ativando o nosso apagador binário customiza
 P_ROTATE_GLOBAL   = 0.50          # Probabilidade global de rotação discreta de 90°
 P_LEVELS_GLOBAL   = 0.30
 P_EXPOSURE_GLOBAL = 0.30
-TRANSLATE         = 0.00
 # ============================================================= #
 
 EXPERIMENTOS = [
+    
+    {
+        "model_name": "resnet50", 
+        "unfreeze": -1, 
+        "batch": 32, 
+        "lr": 5e-4,
+        "img_res": 224,
+        "loss_type": "ce",
+    },
+    
     {
         "model_name": "mobilenet_v3_large", 
         "unfreeze": -1, 
         "batch": 32, 
-        "lr": 3e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
-        "img_res": 224,
-        "loss_type": "ce",
-    },
-
-    {
-        "model_name": "resnet50", 
-        "unfreeze": -1, 
-        "batch": 32, 
-        "lr": 3e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
-        "img_res": 224,
-        "loss_type": "ce",
-    },
-
-
-    {
-        "model_name": "resnet50", 
-        "unfreeze": -1, 
-        "batch": 32, 
-        "lr": 5e-4, # LRs ligeiramente menores costumam estabilizar melhor redes estáveis
+        "lr": 5e-4,
         "img_res": 224,
         "loss_type": "ce",
     },
@@ -94,12 +81,12 @@ if __name__ == "__main__":
         img_res     = exp["img_res"]
         loss_type   = exp["loss_type"]
         
-        fixed_res   = (img_res, img_res)
+        res   = (img_res, img_res)
         current_dataset_path = f"../../dataset_res{img_res}"
         
         unfreeze_str = "FULL BACKBONE (-1)" if unfreeze == -1 else f"{unfreeze} BLOCK(S)"
         
-        print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] RANGER CONFIG:")
+        print(f"\n⚡ [EXP {idx}/{len(EXPERIMENTOS)}] CONFIG:")
         print(f"   ➔ MODELO: {model_name.upper()} | RES: {img_res}x{img_res} | UNFREEZE: {unfreeze_str}")
         print(f"   ➔ AUGS FIXAS: Rot90 p={P_ROTATE_GLOBAL} | Crop={CROPPING} | Scale={SCALE_GLOBAL} | Levels p={P_LEVELS_GLOBAL} | Exposure p={P_EXPOSURE_GLOBAL} | Erase={P_ERASING_GLOBAL}")
         print(f"   ➔ PASTA DO DATASET: {current_dataset_path}")
@@ -123,9 +110,6 @@ if __name__ == "__main__":
                 weight_decay=WEIGHT_DECAY,
                 patience=PATIENCE,
                 unfreeze_layers=unfreeze,
-                label_smoothing=LABEL_SMOOTHING,
-                dynamic_jitter=DYNAMIC_JITTER,
-                translate=TRANSLATE,
                 scale=SCALE_GLOBAL,
                 p_erase=P_ERASING_GLOBAL,
                 hflip_p=H_FLIP_GLOBAL,
@@ -133,9 +117,9 @@ if __name__ == "__main__":
                 rotate_p=P_ROTATE_GLOBAL,  
                 crop_p=CROPPING,      
                 loss_type=loss_type,
-                alpha_focal=alpha_focal,
-                gamma_focal=gamma_focal,
-                fixed_resolution=fixed_res,
+                alpha_focal=ALPHA_FOCAL,
+                gamma_focal=GAMMA_FOCAL,
+                res=res,
                 p_levels=P_LEVELS_GLOBAL,
                 p_exposure=P_EXPOSURE_GLOBAL
             )
@@ -146,7 +130,7 @@ if __name__ == "__main__":
                 dataset_path=current_dataset_path,
                 model_name=model_name,
                 loss_type=loss_type,
-                fixed_resolution=fixed_res,
+                res=res,
                 target_threshold=0.5
             )
             
@@ -183,7 +167,7 @@ if __name__ == "__main__":
                             dataset_path=current_dataset_path,
                             model_name=model_name,
                             loss_type="focal",
-                            fixed_resolution=fixed_res,
+                            res=res,
                             target_threshold=0.5
                         )
                         status_str = "Interrompido 🛑 (Avaliado)"

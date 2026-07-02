@@ -1,4 +1,5 @@
 # YOLO/main.py
+
 import os
 import sys
 import time
@@ -17,7 +18,9 @@ from set_global_seed import set_global_seed
 # ============================================================ #
 # HIPERPARÂMETROS CONFIGURADOS COMO GLOBAIS / FIXOS
 # ============================================================ #
-MODELO_BASE     = "../../yolo26x-cls.pt"
+
+MODELO_BASE     = "yolo26x-cls"
+MODELO_PATH     = f"../../{MODELO_BASE}.pt"
 BATCH_SIZE      = 32
 FREEZE          = None
 EPOCHS          = 150
@@ -28,7 +31,6 @@ LRF             = 1e-8
 PATIENCE        = 40
 WEIGHT_DECAY    = 5e-2
 MOMENTUM        = 0.9
-LABEL_SMOOTHING = 0
 
 # ======= HIPERPARÂMETROS GLOBAIS DE AUMENTAÇÃO (AUGS) ======= #
 H_FLIP_GLOBAL     = 0.50
@@ -92,9 +94,11 @@ if __name__ == "__main__":
         t_inicio = time.time()
 
         try:
+            # 🟢 REMOVIDO: label_smoothing=LABEL_SMOOTHING para evitar erros de compilação
             pasta_output_run = run_training(
                 dataset_path=DATASET_RAIZ,
-                modelo_base=MODELO_BASE,
+                modelo_base=MODELO_PATH,
+                modelo_nome=MODELO_BASE,
                 epochs=EPOCHS,
                 warmup_epochs=WARMUP_EPOCHS,
                 imgsz=imgsz,
@@ -106,7 +110,6 @@ if __name__ == "__main__":
                 lrf=LRF,
                 patience=PATIENCE,
                 freeze=freeze,
-                label_smoothing=LABEL_SMOOTHING,
                 loss_type=loss_type,
                 alpha_focal=alpha_focal,
                 gamma_focal=gamma_focal,

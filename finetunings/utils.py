@@ -1,28 +1,29 @@
-# utils.py
+# finetunings/utils.py
 
 import os
 import torch
 import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
-from sklearn.metrics import precision_recall_fscore_support, roc_auc_score # 🚀 Importado roc_auc_score
+from sklearn.metrics import precision_recall_fscore_support, roc_auc_score 
 
 # ==============================================================================
 # 1. MOTOR DE LOSS UNIVERSAL (PYTORCH PURO)
 # ==============================================================================
 class FocalLoss(nn.Module):
-    def __init__(self, alpha=0.80, gamma=2.0, reduction='mean', label_smoothing=0.0):
+    def __init__(self, alpha=0.80, gamma=2.0, reduction='mean'):
         super().__init__()
         self.alpha = alpha
         self.gamma = gamma
         self.reduction = reduction
-        self.label_smoothing = label_smoothing
 
     def forward(self, inputs, targets):
         # inputs: logits do modelo [Batch, Num_Classes]
         # targets: ids das classes reais [Batch]
+        
+        # 🟢 Removido o parâmetro label_smoothing daqui
         ce_loss = F.cross_entropy(
-            inputs, targets, reduction='none', label_smoothing=self.label_smoothing
+            inputs, targets, reduction='none'
         )
         pt = torch.exp(-ce_loss)
         
@@ -81,13 +82,11 @@ def compute_core_metrics(y_true, y_pred, y_score=None):
     if y_score is not None:
         try:
             y_score = np.array(y_score)
-            # Se for passada a matriz completa [Batch, 2], extrai apenas a probabilidade da classe 1
             if len(y_score.shape) > 1 and y_score.shape[1] == 2:
                 y_score_pos = y_score[:, 1]
             else:
                 y_score_pos = y_score
                 
-            # Só calcula se houver elementos de ambas as classes na rodada atual
             if len(np.unique(y_true)) > 1:
                 metrics["roc_auc"] = float(roc_auc_score(y_true, y_score_pos))
         except Exception as e:
@@ -110,7 +109,6 @@ def calculate_dataset_class_weights(data_dir):
         
     classes = sorted([c for c in os.listdir(train_dir) if os.path.isdir(os.path.join(train_dir, c))])
     
-    # Contagem robusta ignorando arquivos ocultos (.ipynb_checkpoints, .DS_Store, etc)
     contagem_por_classe = [
         len([f for f in os.listdir(os.path.join(train_dir, c)) 
              if os.path.isfile(os.path.join(train_dir, c, f)) and not f.startswith('.')]) 
@@ -119,7 +117,6 @@ def calculate_dataset_class_weights(data_dir):
     
     total_imagens = sum(contagem_por_classe)
     
-    # Lógica de balanceamento por raiz quadrada (idêntica ao que o seu YOLO usa)
     pesos_suaves = np.sqrt(total_imagens / np.array(contagem_por_classe, dtype=np.float32))
     pesos_normalizados = (pesos_suaves / np.mean(pesos_suaves)).tolist()
     
@@ -127,7 +124,9 @@ def calculate_dataset_class_weights(data_dir):
     return pesos_normalizados
 
 
-# Plot matriz confusao
+# ==============================================================================
+# 4. PLOT MATRIZ CONFUSAO
+# ==============================================================================
 def plot_standard_confusion_matrix(cm, class_names, output_path):
     """
     Gera uma matriz de confusão minimalista e padronizada para as publicações.
@@ -153,5 +152,3 @@ def plot_standard_confusion_matrix(cm, class_names, output_path):
     plt.tight_layout()
     plt.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
-    
-    

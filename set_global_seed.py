@@ -1,4 +1,4 @@
-# ../set_global_seed.py
+# set_global_seed.py
 
 import os
 import random

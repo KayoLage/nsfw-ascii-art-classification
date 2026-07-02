@@ -31,23 +31,27 @@ echo "=================================================="
 echo "Iniciando o pipeline de execução em lote..."
 echo "=================================================="
 
+# Treina YOLO
 echo "[$(date +'%H:%M:%S')] Entrando em YOLO/ e iniciando main.py..."
 cd YOLO
 python main.py
 cd ..
 echo "--------------------------------------------------"
 
+
+# Treina ResNet + MobileNetV3-Large
 echo "[$(date +'%H:%M:%S')] Entrando em ResNet/ e iniciando main.py..."
 cd ResNet
 python main.py
 cd ..
 echo "--------------------------------------------------"
 
-#echo "[$(date +'%H:%M:%S')] Entrando em LongFormer/ e iniciando main.py..."
-#cd LongFormer
-#python main.py
-#cd ..
-#echo "--------------------------------------------------"
+# Treina Longformer
+echo "[$(date +'%H:%M:%S')] Entrando em LongFormer/ e iniciando main.py..."
+cd LongFormer
+python main.py
+cd ..
+echo "--------------------------------------------------"
 
 
 echo "=================================================="

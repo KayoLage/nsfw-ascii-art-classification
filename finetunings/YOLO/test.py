@@ -1,4 +1,4 @@
-# test.py
+# YOLO/test.py
 import os
 import sys
 

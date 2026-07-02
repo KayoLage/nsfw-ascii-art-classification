@@ -1,0 +1,34 @@
+{
+    "experiment_metadata": {
+        "architecture": "HOG_Features_MLP",
+        "dataset_source": "dataset_txt"
+    },
+    "hyperparameters": {
+        "hidden_layer_sizes": [
+            128
+        ],
+        "activation": "relu",
+        "solver": "adam",
+        "batch_size": 256,
+        "max_iter": 300,
+        "epochs_executed": 171,
+        "early_stopping": true,
+        "patience": 40,
+        "monitor_metric": "val_f1_macro",
+        "random_state": 0
+    },
+    "metrics": {
+        "test_split": {
+            "accuracy": 0.9225806451612903,
+            "f1_macro": 0.8857564031693386,
+            "precision_macro": 0.8857564031693386,
+            "recall_macro": 0.8857564031693386,
+            "sfw_f1": 0.9506172839506173,
+            "sfw_precision": 0.9506172839506173,
+            "sfw_recall": 0.9506172839506173,
+            "nsfw_f1": 0.8208955223880597,
+            "nsfw_precision": 0.8208955223880597,
+            "nsfw_recall": 0.8208955223880597
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# create_img_data.py
+# ascii_to_img.py
 import os
 import sys
 
@@ -8,16 +8,15 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 from tqdm import tqdm
 
-# Importa a função centralizada que gerencia o Cache JSON automaticamente
+# Importa as frações globais e a função de split do gerenciador central
 from gen_data_split import gen_splits_ids
 
 # ==============================================================================
 # CONFIGURAÇÕES DE PATH E DIMENSÕES
 # ==============================================================================
 FONTE_PATH = "../unifont-15.0.04.ttf"
-RESOLUCAO = 512  # Defina como None, 0 ou negativo para manter a resolução original
+RESOLUCAO = 224  
 
-# Define dinamicamente o nome da pasta de saída com base na resolução
 if RESOLUCAO is None or RESOLUCAO <= 0:
     base_output_dir = "../dataset_resOriginal"
 else:
@@ -28,10 +27,6 @@ data_path = ".././data/dataset_kappa_1vote.csv"
 coluna_texto = "texto"
 coluna_classe = "classe"
 coluna_id = "id"
-
-TRAIN_FRAC = 0.7
-VAL_FRAC   = 0.2
-TEST_FRAC  = 0.1
 
 
 # ==========================================
@@ -98,12 +93,8 @@ def pipeline_preparacao_imgs():
         return
     
     print("Recuperando a partição de IDs (Via Cache JSON ou Regeração)...")
-    train_ids, val_ids, test_ids = gen_splits_ids(
-        data_path=data_path,
-        train_size=TRAIN_FRAC,
-        val_size=VAL_FRAC,
-        test_size=TEST_FRAC
-    )
+    
+    train_ids, val_ids, test_ids = gen_splits_ids(data_path=data_path)
 
     # Criação do dicionário mapeador O(1) com base no JSON/Split central
     id_to_split = {i: "train" for i in train_ids}

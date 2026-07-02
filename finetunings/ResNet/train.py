@@ -31,7 +31,6 @@ from set_global_seed import set_global_seed, SEED_GLOBAL
 def save_debug_batches(loader, output_dir, class_names, num_batches=3):
     print(f"\n📸 [DEBUG AUGS] Gerando visualização dos primeiros {num_batches} batches de treino...")
     
-    # Define as constantes do ImageNet para a desnormalização gráfica
     mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
     std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
     
@@ -49,18 +48,14 @@ def save_debug_batches(loader, output_dir, class_names, num_batches=3):
         for i in range(len(axes)):
             ax = axes[i]
             if i < num_images:
-                # 1. Clona o tensor para não contaminar o lote real que vai para a GPU
                 img_tensor = images[i].clone().detach().cpu()
                 
-                # 2. DESNORMALIZAÇÃO: Aplica a matemática reversa apenas se a imagem tiver 3 canais (RGB)
                 if img_tensor.size(0) == 3:
                     img_tensor = (img_tensor * std) + mean
                 
-                # 3. Transpõe para o formato (H, W, C) do Matplotlib
                 np_img = img_tensor.permute(1, 2, 0).numpy()
                 np_img = np.clip(np_img, 0, 1)
                 
-                # 4. Renderização em tela
                 if np_img.shape[-1] == 1:
                     ax.imshow(np_img.squeeze(-1), cmap='gray')
                 else:
@@ -74,7 +69,7 @@ def save_debug_batches(loader, output_dir, class_names, num_batches=3):
         batch_img_path = os.path.join(output_dir, f"train_batch_{batch_idx}.png")
         plt.savefig(batch_img_path, dpi=150, bbox_inches='tight')
         plt.close(fig)
-        print(f"   └── 🖼️ Lote de debug salvo com sucesso em: {batch_img_path}")
+        print(f"    └── 🖼️ Lote de debug salvo com sucesso em: {batch_img_path}")
     print("🟩 [DEBUG AUGS] Batches salvos. Inicializando motores de treinamento...\n")
     
 
@@ -236,12 +231,10 @@ def plot_loss_curves(train_history, val_history, output_dir, loss_type):
 
 def run_training(dataset_path='../../dataset_resnet', model_name='resnet50', 
                  epochs=100, warmup_epochs=5, batch_size=32, lr=1e-4, 
-                 weight_decay=5e-2, patience=40, unfreeze_layers=2, 
-                 label_smoothing=0.0, dynamic_jitter=0.15, 
-                 translate=0.1, scale=0.15, p_erase=0.2, 
-                 hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20),
+                 weight_decay=5e-2, patience=40, unfreeze_layers=2,
+                 scale=0.15, p_erase=0.2, hflip_p=0.5, vflip_p=0.5, rotate_p=0.50, crop_p=(0.5, 0.20),
                  loss_type="focal", alpha_focal=0.80, gamma_focal=2.0,
-                 fixed_resolution=None, p_levels=0.30, p_exposure=0.30):
+                 res=224, p_levels=0.30, p_exposure=0.30):
 
     hyperparameters = {
         "dataset_path": dataset_path,
@@ -253,9 +246,6 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         "weight_decay": weight_decay,
         "patience": patience,
         "unfreeze_layers": unfreeze_layers,
-        "label_smoothing": label_smoothing,
-        "dynamic_jitter": dynamic_jitter,
-        "translate": translate,
         "scale": scale,
         "p_erase": p_erase,
         "hflip_p": hflip_p,
@@ -266,7 +256,7 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
         "loss_type": loss_type,
         "alpha_focal": alpha_focal,
         "gamma_focal": gamma_focal,
-        "fixed_resolution": fixed_resolution,
+        "resolution": res,
         "p_exposure": p_exposure,
         "seed": SEED_GLOBAL
     }
@@ -277,11 +267,9 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
 
     factory = ASCIIDataLoader(
         data_dir=dataset_path, batch_size=batch_size, num_workers=4, 
-        dynamic_jitter=dynamic_jitter, translate=translate, scale=scale, p_erase=p_erase,
-        hflip_p=hflip_p, vflip_p=vflip_p, rotate_p=rotate_p, crop_p=crop_p,
-        fixed_resolution=fixed_resolution,
-        p_levels=p_levels,
-        p_exposure=p_exposure
+        scale=scale, p_erase=p_erase, hflip_p=hflip_p, vflip_p=vflip_p, 
+        rotate_p=rotate_p, crop_p=crop_p, res=res,
+        p_levels=p_levels, p_exposure=p_exposure
     )
     
     train_loader, train_classes = factory.get_loader('train')
@@ -293,8 +281,6 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
     pos_fix = f"unfreeze{unfreeze_layers}_bs{batch_size}_lr{lr}_loss_{loss_type}"
     if loss_type == "focal":
         pos_fix += f"_a{alpha_focal}_g{gamma_focal}"
-    if label_smoothing != 0:
-        pos_fix += f"_lbSmooth{label_smoothing}"
 
     p_crop = crop_p[0] if isinstance(crop_p, (tuple, list)) else crop_p
 
@@ -325,14 +311,15 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
 
     optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=weight_decay)
     
+    # 🟢 REMOVIDO: label_smoothing de todas as chamadas de critérios de Loss
     if loss_type == "focal":
-        criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal, label_smoothing=label_smoothing)
+        criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal)
         print(f"📊 [LOSS] FOCAL LOSS ATIVADA | Alpha: {alpha_focal} | Gamma: {gamma_focal}")
     elif loss_type == "weighted_ce":
-        criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
+        criterion = nn.CrossEntropyLoss(weight=class_weights)
         print("📊 [LOSS] WEIGHTED CROSS-ENTROPY ATIVADA (Pesos por raiz quadrada)")
     elif loss_type == "ce":
-        criterion = nn.CrossEntropyLoss(weight=None, label_smoothing=label_smoothing)
+        criterion = nn.CrossEntropyLoss(weight=None)
         print("📊 [LOSS] CROSS-ENTROPY PURA ATIVADA")
     
     warmup_scheduler = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs)
@@ -372,7 +359,6 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
 
     plot_loss_curves(train_losses_history, val_losses_history, experiment_dir, loss_type)
 
-    # Salva histórico de métricas por época para comparação entre modelos
     pd.DataFrame({
         "epoch": list(range(1, len(val_f1_history) + 1)),
         "val_f1_macro": val_f1_history,
@@ -381,7 +367,6 @@ def run_training(dataset_path='../../dataset_resnet', model_name='resnet50',
     }).to_csv(os.path.join(experiment_dir, "train_logs.csv"), index=False)
 
     writer.close()
-    
     return experiment_dir
 
 if __name__ == "__main__":

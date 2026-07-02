@@ -9,13 +9,15 @@ import random
 import pandas as pd
 from datetime import datetime
 import numpy as np
+from math import ceil
+from tqdm import tqdm
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.tensorboard import SummaryWriter
 from transformers import LongformerForSequenceClassification
 import matplotlib.pyplot as plt
-from tqdm import tqdm
 
 # Mapeia as duas subpastas superiores para os subprocessos herdarem o caminho da raiz corretamente
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -28,20 +30,17 @@ from set_global_seed import set_global_seed, SEED_GLOBAL
 warnings.filterwarnings("ignore", category=UserWarning, message=".*Glyph.*missing from font.*")
 
 def configure_encoder_freezing(model, unfreeze_layers):
-    # Por padrão, congela tudo primeiro
     for param in model.parameters():
         param.requires_grad = False
         
     encoder_layers = model.longformer.encoder.layer
     num_layers = len(encoder_layers)
     
-    # Se for -1, ativa TODAS as camadas (Treinamento From Scratch)
     if unfreeze_layers == -1:
         print(f"\n🔓 [TRANSFORMER] Descongelando TODO o modelo (-1 detectado). Treinando From Scratch todas as {num_layers} camadas!")
         for layer in encoder_layers:
             for param in layer.parameters():
                 param.requires_grad = True
-        # Descongela também os embeddings (essencial para treinar do zero)
         for param in model.longformer.embeddings.parameters():
             param.requires_grad = True
             
@@ -59,14 +58,12 @@ def configure_encoder_freezing(model, unfreeze_layers):
     for param in model.classifier.parameters():
         param.requires_grad = True
 
-# train.py (Substitua as funções train e validate por estas)
 
 def train(model, loader, criterion, optimizer, device, epoch):
     model.train()
     running_loss = 0.0
     total_samples = 0
     
-    # Define dinamicamente o tipo de precisão com base no suporte da máquina
     if device.type == 'cuda' and torch.cuda.is_bf16_supported():
         dtype_ativo = torch.bfloat16
     else:
@@ -80,7 +77,6 @@ def train(model, loader, criterion, optimizer, device, epoch):
         
         optimizer.zero_grad()
         
-        # Autocast com bfloat16 (Não requer GradScaler)
         with torch.amp.autocast(device_type=device.type, dtype=dtype_ativo):
             outputs = model(input_ids=input_ids, attention_mask=attention_mask)
             logits = outputs.logits
@@ -113,7 +109,6 @@ def validate(model, loader, criterion, device, epoch, writer):
             attention_mask = batch_inputs["attention_mask"].to(device)
             labels = labels.to(device)
             
-            # Autocast também na validação para manter consistência e velocidade
             with torch.amp.autocast(device_type=device.type, dtype=dtype_ativo):
                 outputs = model(input_ids=input_ids, attention_mask=attention_mask)
                 logits = outputs.logits
@@ -137,20 +132,19 @@ def validate(model, loader, criterion, device, epoch, writer):
     writer.add_scalar("Metrics/F1-Macro", f1_macro, epoch)
     return val_loss, f1_macro, recall_c1
 
-def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10, 
+
+def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=5, 
                  batch_size=12, lr=2e-5, weight_decay=1e-2, patience=40, 
-                 unfreeze_layers=2, label_smoothing=0.0, max_sequence_length=4096,
+                 unfreeze_layers=2, max_sequence_length=4096,
                  loss_type="focal", alpha_focal=0.80, gamma_focal=2.0):
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Adicione isso logo após a definição da variável 'device' no seu run_training:
     if device.type == 'cuda' and torch.cuda.is_bf16_supported():
         print("🚀 [PRECISÃO] Hardware suporta bfloat16! Treinamento otimizado ativado.")
     else:
         print("⚠️ [PRECISÃO] bfloat16 não suportado nativamente nesta GPU. Usando float32 padrão.")
         
-    # Guardando o dicionário completo para salvar no JSON colhendo a constante SEED_GLOBAL
     hyperparameters = {
         "dataset_path": dataset_path,
         "epochs": epochs,
@@ -160,12 +154,11 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
         "weight_decay": weight_decay,
         "patience": patience,
         "unfreeze_layers": unfreeze_layers,
-        "label_smoothing": label_smoothing,
         "max_sequence_length": max_sequence_length,
         "loss_type": loss_type,
         "alpha_focal": alpha_focal,
         "gamma_focal": gamma_focal,
-        "seed": SEED_GLOBAL  # 🟢 Capturado autonomamente do arquivo de configuração pai
+        "seed": SEED_GLOBAL  
     }
 
     MODEL_NAME = "longformer-base"
@@ -175,14 +168,11 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
     pos_fix = f"unfreeze{unfreeze_layers}_bs{batch_size}_lr{lr}_loss_{loss_type}"
     if loss_type == "focal":
         pos_fix += f"_a{alpha_focal}_g{gamma_focal}"
-    if label_smoothing != 0:
-        pos_fix += f"_lbSmooth{label_smoothing}"
         
     experiment_dir = f"runs/run_{timestamp}_{pos_fix}"
     os.makedirs(experiment_dir, exist_ok=True)
     checkpoint_path = os.path.join(experiment_dir, f"best_model_{MODEL_NAME}.pth")
 
-    # Força o reset completo e determinístico de hardware antes de inicializar os loaders
     set_global_seed()
 
     loader = TokenDataLoader(dataset_path, batch_size=batch_size, num_workers=4, max_length=max_sequence_length)
@@ -207,14 +197,15 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
 
     optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=weight_decay)
     
+    # 🟢 REMOVIDO: referências e injeções de label_smoothing (evita NameError e TypeError)
     if loss_type == "focal":
-        criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal, label_smoothing=label_smoothing)
+        criterion = FocalLoss(alpha=alpha_focal, gamma=gamma_focal)
         print(f"📊 [LONGFORMER LOSS] FOCAL LOSS ATIVADA | Alpha: {alpha_focal} | Gamma: {gamma_focal}")
     elif loss_type == "weighted_ce":
-        criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
-        print("📊 [LONGFORMER LOSS] WEIGHTED CROSS-ENTROPY (RAIZ QUADRADA) ATIVADA")
+        criterion = nn.CrossEntropyLoss(weight=class_weights)
+        print("📊 [LONGFORMER LOSS] WEIGHTED CROSS-ENTROPY ATIVADA")
     elif loss_type == "ce":
-        criterion = nn.CrossEntropyLoss(weight=None, label_smoothing=label_smoothing)
+        criterion = nn.CrossEntropyLoss(weight=None)
         print("📊 [LONGFORMER LOSS] PURE CROSS-ENTROPY ATIVADA")
         
     scheduler_warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs)
@@ -280,7 +271,6 @@ def run_training(dataset_path='../../dataset_txt', epochs=100, warmup_epochs=10,
         plt.savefig(os.path.join(experiment_dir, "loss_training_validation.png"), dpi=150)
         plt.close()
 
-        # Salva histórico de métricas por época para comparação entre modelos
         pd.DataFrame({
             "epoch": history_epochs,
             "val_f1_macro": val_f1_history,

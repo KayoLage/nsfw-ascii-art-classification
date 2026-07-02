@@ -1,4 +1,4 @@
-# ../data_augs.py
+# finetunings/data_augs.py
 
 import random
 import torch
@@ -9,12 +9,11 @@ from ultralytics.data.dataset import ClassificationDataset
 # ==============================================================================
 # 1. TRANSFORMAÇÕES HÍBRIDAS COMPARTILHADAS (SUPORTAM PIL E TENSOR)
 # ==============================================================================
-
 class RandomExposure:
     """Simula variação de exposição (ganho linear do Paint.NET).
     Range ajustado para um mínimo seguro de 0.5 para evitar o desaparecimento de traços finos.
     """
-    def __init__(self, p: float = 0.3, range_exp: tuple = (0.5, 1.5)): # 🟢 Mínimo corrigido para 0.5 (Seguro)
+    def __init__(self, p: float = 0.3, range_exp: tuple = (0.5, 1.5)): 
         self.p = p
         self.range_exp = range_exp
 
@@ -48,7 +47,7 @@ class RandomLevels:
             if is_pil:
                 img = TF.to_tensor(img)
             
-            # 🟢 SALVAGUARDA ADAPTATIVA: Captura o brilho real mais alto presente na imagem atual
+            # SALVAGUARDA ADAPTATIVA: Captura o brilho real mais alto presente na imagem atual
             img_max = img.max().item()
             
             # O pino de preto (b) nunca pode passar de metade do brilho máximo da imagem
@@ -156,7 +155,7 @@ class AugmentedClassificationDataset(ClassificationDataset):
                 
             if self.levels_p > 0:
                 novas_transforms.append(RandomLevels(p=self.levels_p))
-            
+                
             if self.erasing_p > 0:
                 novas_transforms.append(RandomGrayscaleErasing(p=self.erasing_p))
             
@@ -168,7 +167,7 @@ class AugmentedClassificationDataset(ClassificationDataset):
 # 3. CONECTOR EXCLUSIVO DO PIPELINE RESNET / MOBILENET
 # ==============================================================================
 
-def get_train_augmentations(translate=0.1, scale=0.15, p_erase=0.2, 
+def get_train_augmentations(scale=0.15, p_erase=0.2, 
                             hflip_p=0.5, vflip_p=0.5, rotate_p=0.5, crop_p=(0.5, 0.20), 
                             p_levels=0.0, p_exposure=0.0): 
     """Monta a pipeline de treino da ResNet colhendo as mesmas classes usadas no YOLO."""
@@ -186,9 +185,8 @@ def get_train_augmentations(translate=0.1, scale=0.15, p_erase=0.2,
         transforms_list.append(VariableRandomResizedCrop(p=p_crop, intensity=intensity_crop))
 
     scale_range = scale if isinstance(scale, (tuple, list)) else ((1.0 - scale, 1.0 + scale) if scale > 0 else None)
-    translate_range = translate if isinstance(translate, (tuple, list)) else ((translate, translate) if translate > 0 else None)
-    if translate_range is not None or scale_range is not None:
-        transforms_list.append(T.RandomAffine(degrees=0, translate=translate_range, scale=scale_range))
+    if scale_range is not None:
+        transforms_list.append(T.RandomAffine(degrees=0, translate=None, scale=scale_range))
 
     # Intensidade Lumínica Combinada Segura
     if p_exposure > 0:

@@ -1,4 +1,4 @@
-# test.py
+# ResNet/test.py
 
 import os
 import sys
@@ -25,14 +25,13 @@ sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from data_loader import ASCIIDataLoader
 from utils import compute_core_metrics, plot_standard_confusion_matrix
-
 from set_global_seed import set_global_seed
 
 
 # =========================================================================
 # 📊 AVALIAÇÃO CEGA NO TESTE (LIMIAR FIXO 0.5)
 # =========================================================================
-def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resolution=None, target_threshold=0.5):
+def run_evaluation(run_path, dataset_path, model_name, loss_type, res=224, target_threshold=0.5):
     
     set_global_seed()
     
@@ -56,11 +55,10 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
     print(f"Aplicando Limiar Fixo: {target_threshold:.4f}")
     print(f"Buscando imagens em: {dataset_path}")
 
-    # Inicializa a fábrica de dados sem augmentations para a inferência cega
     factory = ASCIIDataLoader(
         data_dir=dataset_path, batch_size=32, num_workers=2, 
-        dynamic_jitter=0.0, translate=0.0, scale=0.0, p_erase=0.0,
-        hflip_p=0.0, vflip_p=0.0, fixed_resolution=fixed_resolution
+        scale=0.0, p_erase=0.0, hflip_p=0.0, vflip_p=0.0, 
+        res=res
     )
     
     # Resgata as classes de treino para manter a simetria exata do mapeamento de IDs
@@ -129,6 +127,10 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
     all_predictions = (all_prob_class_1 >= target_threshold).astype(int)
     all_confidences = [all_prob_class_1[idx] if p == 1 else (1.0 - all_prob_class_1[idx]) for idx, p in enumerate(all_predictions)]
 
+    # Tensores para desfazer a normalização padrão do ImageNet
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+
     all_plot_filenames = []
     for idx in tqdm(range(len(all_images)), desc="Salvando Imagens Anotadas"):
         t_idx, p_idx, c_val = all_targets[idx], all_predictions[idx], all_confidences[idx]
@@ -138,7 +140,9 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
         filename_plot = f"{nome_puro}_pred{p_idx}_gt{t_idx}.png"
         all_plot_filenames.append(filename_plot)
         
-        np_img = all_images[idx].permute(1, 2, 0).numpy()
+        # Desnormalização matemática antes de converter para o matplotlib
+        img_desnormalizada = (all_images[idx] * std) + mean
+        np_img = img_desnormalizada.permute(1, 2, 0).numpy()
         np_img = np.clip(np_img, 0, 1)
         
         fig, ax = plt.subplots(figsize=(5, 5), facecolor='black')
@@ -202,14 +206,13 @@ def run_evaluation(run_path, dataset_path, model_name, loss_type, fixed_resoluti
     torch.cuda.empty_cache()
     return test_res["f1_macro"]
 
+
 if __name__ == "__main__":
-    # Certifique-se de validar se este nome de pasta de run existe exatamente no seu disco
     RUN_PATH = "runs/resnet50/run_20260628_164112_unfreeze-1_bs16_lr0.0003_loss_ce"
     DATASET_PATH = "../../dataset_res224"
     
     MODEL_NAME = "resnet50"
     IMG_RES = 224
-    FIXED_RES = (IMG_RES, IMG_RES)
     LOSS_TYPE = "ce"
 
     f1_final = run_evaluation(
@@ -217,6 +220,6 @@ if __name__ == "__main__":
         dataset_path=DATASET_PATH,
         model_name=MODEL_NAME,
         loss_type=LOSS_TYPE,
-        fixed_resolution=FIXED_RES,
+        res=IMG_RES,
         target_threshold=0.5
     )
