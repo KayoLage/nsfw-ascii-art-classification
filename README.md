@@ -44,7 +44,7 @@ chmod +x run_full_pipeline.sh # da acesso ao .sh
 run_full_pipeline.sh
 ```
 
-### [Download dos modelos treinados](https://drive.google.com/drive/folders/1n0Mi-nu38PsJsegDRk0hq_9Ox5Axbbzf?usp=sharing)
+### [Download dos modelos treinados e dos dados originais]([https://drive.google.com/drive/folders/1n0Mi-nu38PsJsegDRk0hq_9Ox5Axbbzf?usp=sharing](https://drive.google.com/drive/folders/1bcZPS_DbrDhuhUAi6OMl-m46PUQ5E_UB?usp=drive_link))
 
 
 
