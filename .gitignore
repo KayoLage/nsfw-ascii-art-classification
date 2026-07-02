@@ -97,10 +97,6 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 
-# =========================
-# Data
-# =========================
-dataset*
 
 # =========================
 # Temporary files
