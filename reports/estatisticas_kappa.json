@@ -1,0 +1,15 @@
+{
+    "fleiss_kappa": {
+        "kappa_global": 0.6284,
+        "kappa_strict_1vote": 0.9157,
+        "instancias_strict_1vote": 3129
+    },
+
+    "dataset_kappa_final_1vote": {
+        "total_instancias": 3129,
+        "distribuicao_classes": {
+            "classe_0": 2453,
+            "classe_1": 676
+        }
+    }
+}

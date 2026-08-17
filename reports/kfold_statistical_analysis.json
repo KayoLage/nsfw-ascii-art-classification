@@ -1,0 +1,100 @@
+{
+    "metrica_dos_testes": "f1_macro",
+    "alpha": 0.05,
+    "n_folds_comuns": 10,
+    "folds_comuns": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+    ],
+    "rho_nadeau_bengio": 0.1111111111111111,
+    "run_group_dir_por_modelo": {
+        "mobilenet_v3_large": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/ResNet/runs/mobilenet_v3_large/runs_20260816_161918_10folds",
+        "resnet50": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/ResNet/runs/resnet50/runs_20260816_152809_10folds"
+    },
+    "descritiva": {
+        "mobilenet_v3_large": {
+            "f1_macro": {
+                "n_folds": 10,
+                "mean": 0.8617011013161443,
+                "std": 0.02744483984439183,
+                "sem": 0.008678820392681929,
+                "ci95_low": 0.8420682455997146,
+                "ci95_high": 0.881333957032574,
+                "min": 0.8034817351598174,
+                "median": 0.8612096206773472,
+                "max": 0.9093016516951609
+            },
+            "accuracy": {
+                "n_folds": 10,
+                "mean": 0.9066805931023184,
+                "std": 0.0206885795815213,
+                "sem": 0.006542303303126048,
+                "ci95_low": 0.8918808748235878,
+                "ci95_high": 0.921480311381049,
+                "min": 0.8594249201277955,
+                "median": 0.908802326533956,
+                "max": 0.939297124600639
+            }
+        },
+        "resnet50": {
+            "f1_macro": {
+                "n_folds": 10,
+                "mean": 0.8771787288112586,
+                "std": 0.014617596362077588,
+                "sem": 0.004622489842115653,
+                "ci95_low": 0.8667219303046964,
+                "ci95_high": 0.8876355273178208,
+                "min": 0.8504538939321549,
+                "median": 0.8807243145332069,
+                "max": 0.9018852715955399
+            },
+            "accuracy": {
+                "n_folds": 10,
+                "mean": 0.9178678217416236,
+                "std": 0.010845212198829638,
+                "sem": 0.0034295572256144552,
+                "ci95_low": 0.9101096242982819,
+                "ci95_high": 0.9256260191849653,
+                "min": 0.8945686900958466,
+                "median": 0.9217252396166133,
+                "max": 0.9329073482428115
+            }
+        }
+    },
+    "omnibus": {
+        "aplicavel": false,
+        "motivo": "menos de 3 modelos — o teste pareado já responde à pergunta global",
+        "n_modelos": 2,
+        "n_folds": 10
+    },
+    "nemenyi_posthoc": null,
+    "comparacoes_pareadas": [
+        {
+            "modelo_a": "mobilenet_v3_large",
+            "modelo_b": "resnet50",
+            "n_folds": 10,
+            "media_a": 0.8617011013161443,
+            "media_b": 0.8771787288112586,
+            "diferenca_media": -0.015477627495114266,
+            "diferenca_std": 0.026422826806403128,
+            "t_pareado": -1.8523587963853596,
+            "p_pareado": 0.09698621596436167,
+            "t_corrigido": -1.2748807579930133,
+            "p_corrigido": 0.23427880967867623,
+            "p_wilcoxon": 0.083984375,
+            "p_shapiro_normalidade": 0.4300981517729693,
+            "cohen_d": -0.585767284042581,
+            "p_corrigido_holm": 0.23427880967867623,
+            "significativo": false,
+            "p_pareado_holm": 0.09698621596436167
+        }
+    ]
+}

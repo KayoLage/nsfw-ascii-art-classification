@@ -1,0 +1,11 @@
+{
+    "model_architecture": "resnet50",
+    "f1_class_0": 0.9568788501026694,
+    "f1_class_1": 0.8421052631578947,
+    "f1_macro": 0.899492056630282,
+    "accuracy": 0.932258064516129,
+    "precision_class_0": 0.9549180327868853,
+    "precision_class_1": 0.8484848484848485,
+    "recall_class_0": 0.9588477366255144,
+    "recall_class_1": 0.835820895522388
+}
