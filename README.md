@@ -81,7 +81,12 @@ python3 test_kfold.py --all-metrics --latex
 python3 test_kfold.py --from-runs         # reconstrói os agregados varrendo finetunings/
 ```
 
-O script reporta, por modelo, média, desvio padrão amostral e intervalo de confiança de 95%; e, entre modelos, testes de significância **pareados** fold a fold — t-test clássico, o t-test corrigido de **Nadeau & Bengio (2003)** (que compensa a sobreposição dos treinos entre folds) e Wilcoxon, com correção de Holm-Bonferroni. Com três ou mais modelos, roda antes um teste **omnibus** (ANOVA de medidas repetidas + Friedman) com post-hoc de Nemenyi.
+O script reporta duas coisas:
+
+1. **Por modelo**: média, desvio padrão amostral (ddof=1) e intervalo de confiança de 95%.
+2. **Entre modelos**: **t-test pareado** aplicado a cada par, fold a fold. Com *m* modelos são *m(m-1)/2* pares, todos calculados automaticamente. Os p-valores recebem correção de Holm-Bonferroni (coluna `p ajustado`), que é a que define o veredito.
+
+`--corrigido` troca o teste pela variante de **Nadeau & Bengio (2003)**, mais conservadora, que infla a variância para compensar a sobreposição dos conjuntos de treino entre folds.
 
 Saídas em `reports/kfold_statistical_analysis.json`, com uma cópia dentro da pasta de cada varredura de runs.
 

@@ -13,25 +13,28 @@
 #      particionamento, então o pareamento é legítimo e muito mais sensível
 #      que um teste independente).
 #
-# TESTES APLICADOS EM CADA PAR DE MODELOS
-# ---------------------------------------
-# * t-test pareado (scipy.stats.ttest_rel): o teste clássico. Reportado por ser
-#   o que se espera ver num artigo, MAS ele assume observações independentes —
-#   o que é FALSO em k-fold, pois os conjuntos de treino dos folds se sobrepõem
-#   fortemente (~89% em comum com k=10). Isso subestima a variância e infla a
-#   taxa de falsos positivos. Use-o como referência, não como veredito.
+# O TESTE
+# -------
+# t-test pareado (scipy.stats.ttest_rel), aplicado a cada par de modelos.
 #
-# * t-test corrigido de Nadeau & Bengio (2003) — "corrected resampled t-test":
-#   corrige exatamente esse problema inflando a variância pelo fator
-#   (1/k + n_test/n_train). É o teste recomendado na literatura para comparar
-#   modelos sob validação cruzada, e é o veredito que este script destaca.
+# É um teste de hipótese. A hipótese nula (H0) é "os dois modelos têm o mesmo
+# desempenho médio". O p-valor responde: se H0 fosse verdadeira, qual a chance de
+# observar uma diferença tão grande quanto a que vimos? Se p < alpha (padrão 0.05),
+# rejeitamos H0 e chamamos a diferença de significativa.
 #
-# * Wilcoxon signed-rank: alternativa não paramétrica, sem suposição de
-#   normalidade das diferenças. Serve de checagem de robustez quando o
-#   Shapiro-Wilk (também reportado) rejeita a normalidade.
+# É "pareado" porque comparamos os modelos fold a fold: todos viram exatamente a
+# mesma partição, então a comparação correta é entre os resultados do MESMO fold.
+# Isso remove a dificuldade intrínseca de cada partição da conta e torna o teste
+# bem mais sensível que tratar as duas amostras como independentes.
 #
-# Como são feitas várias comparações par a par, os p-valores recebem correção
-# de Holm-Bonferroni para controlar o erro familiar (FWER).
+# Com m modelos existem m(m-1)/2 pares, todos enumerados automaticamente. Como
+# testar muitas vezes aumenta a chance de um falso positivo, os p-valores recebem
+# correção de Holm-Bonferroni — é a coluna 'p ajustado', a que define o veredito.
+#
+# --corrigido troca o teste pela variante de Nadeau & Bengio (2003), que infla a
+# variância por (1/k + n_test/n_train) porque em k-fold os conjuntos de treino se
+# sobrepõem (~89% com k=10) e o t-test clássico subestima a variância. Fica
+# opcional: o padrão é o t-test pareado puro.
 #
 # USO
 # ---
@@ -39,6 +42,7 @@
 #   python3 test_kfold.py --metric accuracy
 #   python3 test_kfold.py --all-metrics            # tabela descritiva de todas
 #   python3 test_kfold.py --latex                  # imprime tabela pronta p/ o artigo
+#   python3 test_kfold.py --corrigido              # variante Nadeau & Bengio
 
 import argparse
 import glob
@@ -363,30 +367,6 @@ def t_test_corrigido_nadeau_bengio(diferencas, rho):
     return {"t": float(t), "p_value": float(p), "df": k - 1}
 
 
-def cohen_d_pareado(diferencas):
-    """Tamanho de efeito para amostras pareadas: média(d) / desvio(d)."""
-    d = diferencas[~np.isnan(diferencas)]
-    if len(d) < 2:
-        return None
-    desvio = d.std(ddof=1)
-    return float(d.mean() / desvio) if desvio > 0 else float("inf")
-
-
-def interpretar_cohen_d(d):
-    if d is None:
-        return "n/a"
-    a = abs(d)
-    if a == float("inf"):
-        return "perfeito"
-    if a < 0.2:
-        return "desprezível"
-    if a < 0.5:
-        return "pequeno"
-    if a < 0.8:
-        return "médio"
-    return "grande"
-
-
 def holm_bonferroni(p_values, alpha=0.05):
     """
     Correção de Holm-Bonferroni (step-down) para múltiplas comparações.
@@ -412,176 +392,16 @@ def holm_bonferroni(p_values, alpha=0.05):
     return saida, saida < alpha
 
 
-# ==============================================================================
-# 3b. TESTES OMNIBUS (TODOS OS MODELOS DE UMA VEZ)
-# ==============================================================================
-def _matriz_folds_por_modelo(resultados, metrica, folds_comuns):
+def comparar_pares(resultados, metrica, folds_comuns, rho, alpha=0.05, corrigir_kfold=False):
     """
-    Monta a matriz (folds x modelos) da métrica, mantendo só os folds em que
-    TODOS os modelos têm valor. Devolve (nomes_dos_modelos, matriz).
+    Aplica o t-test pareado a CADA par de modelos na métrica escolhida.
+
+    O t-test compara dois grupos por definição, então com m modelos existem
+    m(m-1)/2 pares — todos enumerados automaticamente aqui, sem trabalho manual.
+
+    Com corrigir_kfold=True usa a variante de Nadeau & Bengio (2003), que infla a
+    variância para compensar a sobreposição dos treinos entre folds.
     """
-    modelos = sorted(resultados.keys())
-    colunas = [vetor_da_metrica(resultados[m], metrica, folds_comuns) for m in modelos]
-    X = np.column_stack(colunas)
-    completos = ~np.isnan(X).any(axis=1)
-    return modelos, X[completos]
-
-
-def teste_omnibus(resultados, metrica, folds_comuns):
-    """
-    Testa a hipótese global "todos os modelos têm o mesmo desempenho" ANTES de
-    olhar par a par — o protocolo padrão em comparação de classificadores
-    (Demšar, 2006). Dois sabores, ambos tratando o fold como bloco pareado:
-
-    * ANOVA de medidas repetidas (paramétrica): decompõe a variância em efeito
-      de modelo, efeito de fold e resíduo. Como o efeito de fold sai da conta,
-      ela é bem mais sensível que uma ANOVA comum — a dificuldade intrínseca de
-      cada partição deixa de virar ruído.
-
-    * Friedman (não paramétrica): usa só o ranking dos modelos dentro de cada
-      fold, sem supor normalidade nem homocedasticidade.
-
-    Só faz sentido com 3+ modelos: com 2, o próprio teste pareado já é o omnibus.
-    """
-    modelos, X = _matriz_folds_por_modelo(resultados, metrica, folds_comuns)
-    k, m = X.shape
-
-    if m < 3:
-        return {"aplicavel": False,
-                "motivo": "menos de 3 modelos — o teste pareado já responde à pergunta global",
-                "n_modelos": m, "n_folds": k}
-    if k < 3:
-        return {"aplicavel": False, "motivo": "menos de 3 folds completos",
-                "n_modelos": m, "n_folds": k}
-
-    # ---- ANOVA de medidas repetidas (dois fatores sem repetição) ----
-    media_geral = X.mean()
-    media_por_modelo = X.mean(axis=0)
-    media_por_fold = X.mean(axis=1)
-
-    ss_modelo = k * np.sum((media_por_modelo - media_geral) ** 2)
-    ss_fold = m * np.sum((media_por_fold - media_geral) ** 2)
-    ss_total = np.sum((X - media_geral) ** 2)
-    ss_erro = ss_total - ss_modelo - ss_fold
-
-    gl_modelo = m - 1
-    gl_erro = (m - 1) * (k - 1)
-
-    # Casos degenerados antes da divisão: sem variação ENTRE modelos não há efeito
-    # nenhum a detectar (F=0, p=1) — o que é diferente de resíduo nulo com modelos
-    # separados, aí a separação é perfeita (F=inf, p=0).
-    if np.isclose(ss_modelo, 0.0):
-        f_stat, p_anova = 0.0, 1.0
-    elif ss_erro <= 0 or gl_erro <= 0:
-        f_stat, p_anova = float("inf"), 0.0
-    else:
-        f_stat = (ss_modelo / gl_modelo) / (ss_erro / gl_erro)
-        p_anova = float(stats.f.sf(f_stat, gl_modelo, gl_erro))
-
-    # ---- Friedman ----
-    # Empate total em todos os folds deixa a estatística 0/0; nesse caso não há
-    # evidência de diferença alguma, então o p correto é 1 e não NaN.
-    with np.errstate(invalid="ignore", divide="ignore"):
-        try:
-            chi2, p_friedman = stats.friedmanchisquare(*[X[:, j] for j in range(m)])
-            chi2, p_friedman = float(chi2), float(p_friedman)
-        except ValueError:
-            chi2, p_friedman = float("nan"), float("nan")
-    if np.isnan(p_friedman) and np.allclose(X.std(axis=1), 0):
-        chi2, p_friedman = 0.0, 1.0
-
-    # Ranking médio (1 = melhor dentro do fold), base do Friedman e do Nemenyi
-    ranks = np.apply_along_axis(lambda linha: stats.rankdata(-linha), 1, X)
-    rank_medio = ranks.mean(axis=0)
-
-    return {
-        "aplicavel": True,
-        "n_modelos": m,
-        "n_folds": k,
-        "anova_medidas_repetidas": {"F": float(f_stat), "df_modelo": gl_modelo,
-                                    "df_erro": gl_erro, "p_value": p_anova},
-        "friedman": {"chi2": chi2, "df": m - 1, "p_value": p_friedman},
-        "rank_medio": {mod: float(r) for mod, r in zip(modelos, rank_medio)},
-    }
-
-
-def nemenyi_posthoc(resultados, metrica, folds_comuns, alpha=0.05):
-    """
-    Post-hoc de Nemenyi: compara todos contra todos usando os ranks médios.
-    Dois modelos diferem se |rank_i - rank_j| >= CD, com
-
-        CD = q_alpha * sqrt( m(m+1) / (6k) )
-
-    onde q_alpha vem da distribuição do studentized range dividida por sqrt(2).
-    É o par natural do Friedman e já embute o ajuste de multiplicidade.
-    """
-    modelos, X = _matriz_folds_por_modelo(resultados, metrica, folds_comuns)
-    k, m = X.shape
-    if m < 3 or k < 2:
-        return None
-
-    ranks = np.apply_along_axis(lambda linha: stats.rankdata(-linha), 1, X)
-    rank_medio = ranks.mean(axis=0)
-
-    q_alpha = stats.studentized_range.ppf(1 - alpha, m, np.inf) / np.sqrt(2)
-    cd = float(q_alpha * np.sqrt(m * (m + 1) / (6.0 * k)))
-
-    pares = []
-    for i, j in itertools.combinations(range(m), 2):
-        diff = abs(rank_medio[i] - rank_medio[j])
-        pares.append({
-            "modelo_a": modelos[i], "modelo_b": modelos[j],
-            "rank_a": float(rank_medio[i]), "rank_b": float(rank_medio[j]),
-            "diferenca_de_rank": float(diff),
-            "significativo": bool(diff >= cd),
-        })
-
-    return {"critical_difference": cd, "alpha": alpha, "n_modelos": m, "n_folds": k,
-            "rank_medio": {mod: float(r) for mod, r in zip(modelos, rank_medio)},
-            "pares": pares}
-
-
-def imprimir_omnibus(omnibus, nemenyi, metrica):
-    print(f"\n🌐 TESTE OMNIBUS (todos os modelos de uma vez) — {METRIC_LABELS.get(metrica, metrica)}")
-    print("═" * 90)
-
-    if not omnibus.get("aplicavel"):
-        print(f"   Não aplicável: {omnibus['motivo']}.")
-        print(f"   ({omnibus['n_modelos']} modelo(s), {omnibus['n_folds']} fold(s) completos)")
-        print("═" * 90)
-        return
-
-    a = omnibus["anova_medidas_repetidas"]
-    f = omnibus["friedman"]
-    print(f"   H0: todos os {omnibus['n_modelos']} modelos têm o mesmo desempenho médio.")
-    print(f"   ANOVA de medidas repetidas: F({a['df_modelo']},{a['df_erro']}) = {a['F']:.4f}, p = {a['p_value']:.4f}")
-    print(f"   Friedman:                   chi2({f['df']}) = {f['chi2']:.4f}, p = {f['p_value']:.4f}")
-
-    print("\n   Rank médio (1 = melhor):")
-    for mod, r in sorted(omnibus["rank_medio"].items(), key=lambda x: x[1]):
-        print(f"     {mod:<28}{r:.3f}")
-
-    rejeitou = a["p_value"] < 0.05 or f["p_value"] < 0.05
-    if rejeitou:
-        print("\n   ✅ H0 rejeitada: existe diferença entre os modelos. Post-hoc abaixo localiza onde.")
-    else:
-        print("\n   — H0 não rejeitada: os modelos são estatisticamente indistinguíveis no conjunto.")
-        print("     Interprete os pares abaixo com cautela: sem sinal global, achados isolados")
-        print("     têm alta chance de ser ruído.")
-
-    if nemenyi:
-        print(f"\n   Post-hoc de Nemenyi (alpha={nemenyi['alpha']}): "
-              f"Critical Difference = {nemenyi['critical_difference']:.4f}")
-        for p in sorted(nemenyi["pares"], key=lambda x: -x["diferenca_de_rank"]):
-            marca = "✅ difere" if p["significativo"] else "— n.s."
-            print(f"     {p['modelo_a']:<24} vs {p['modelo_b']:<24} "
-                  f"Δrank={p['diferenca_de_rank']:.3f}  {marca}")
-
-    print("═" * 90)
-
-
-def comparar_pares(resultados, metrica, folds_comuns, rho, alpha=0.05):
-    """Roda todos os testes pareados para cada par de modelos na métrica escolhida."""
     modelos = sorted(resultados.keys())
     comparacoes = []
 
@@ -595,24 +415,12 @@ def comparar_pares(resultados, metrica, folds_comuns, rho, alpha=0.05):
             continue
 
         d = va - vb
+        t_stat, p_valor = stats.ttest_rel(va, vb)
 
-        # t-test pareado clássico (otimista sob k-fold, ver cabeçalho)
-        t_stat, p_pareado = stats.ttest_rel(va, vb)
-
-        # t-test corrigido de Nadeau & Bengio (o veredito recomendado)
-        corrigido = t_test_corrigido_nadeau_bengio(d, rho)
-
-        # Wilcoxon: exige ao menos uma diferença não nula
-        if np.allclose(d, 0):
-            p_wilcoxon = 1.0
-        else:
-            try:
-                _, p_wilcoxon = stats.wilcoxon(va, vb)
-            except ValueError:
-                p_wilcoxon = float("nan")
-
-        # Shapiro-Wilk nas diferenças: justifica (ou não) o uso do t-test
-        p_shapiro = float(stats.shapiro(d).pvalue) if len(d) >= 3 else float("nan")
+        if corrigir_kfold:
+            corrigido = t_test_corrigido_nadeau_bengio(d, rho)
+            if corrigido:
+                t_stat, p_valor = corrigido["t"], corrigido["p_value"]
 
         comparacoes.append({
             "modelo_a": a,
@@ -622,27 +430,17 @@ def comparar_pares(resultados, metrica, folds_comuns, rho, alpha=0.05):
             "media_b": float(vb.mean()),
             "diferenca_media": float(d.mean()),
             "diferenca_std": float(d.std(ddof=1)),
-            "t_pareado": float(t_stat),
-            "p_pareado": float(p_pareado),
-            "t_corrigido": corrigido["t"] if corrigido else None,
-            "p_corrigido": corrigido["p_value"] if corrigido else None,
-            "p_wilcoxon": float(p_wilcoxon),
-            "p_shapiro_normalidade": p_shapiro,
-            "cohen_d": cohen_d_pareado(d),
+            "t": float(t_stat),
+            "p_valor": float(p_valor),
         })
 
-    # Correção para múltiplas comparações sobre o teste que serve de veredito
+    # Com vários pares, o p bruto perde validade: Holm-Bonferroni reparte o risco
+    # de falso positivo entre as comparações efetivamente feitas.
     if comparacoes:
-        p_corr = [c["p_corrigido"] if c["p_corrigido"] is not None else 1.0 for c in comparacoes]
-        ajustados, rejeitou = holm_bonferroni(p_corr, alpha=alpha)
+        ajustados, rejeitou = holm_bonferroni([c["p_valor"] for c in comparacoes], alpha=alpha)
         for c, pa, rej in zip(comparacoes, ajustados, rejeitou):
-            c["p_corrigido_holm"] = float(pa)
+            c["p_ajustado"] = float(pa)
             c["significativo"] = bool(rej)
-
-        p_par = [c["p_pareado"] for c in comparacoes]
-        ajustados_par, _ = holm_bonferroni(p_par, alpha=alpha)
-        for c, pa in zip(comparacoes, ajustados_par):
-            c["p_pareado_holm"] = float(pa)
 
     return comparacoes
 
@@ -675,41 +473,39 @@ def imprimir_descritiva(resultados, metricas, folds_comuns):
         print("─" * 100)
 
 
-def imprimir_comparacoes(comparacoes, metrica, alpha, rho, k):
+def imprimir_comparacoes(comparacoes, metrica, alpha, corrigir_kfold):
     if not comparacoes:
         print("\n⚠️  Menos de dois modelos com folds em comum — sem comparações pareadas.")
         return
 
-    print(f"\n🔬 TESTES PAREADOS — {METRIC_LABELS.get(metrica, metrica)}")
-    print(f"   Correção de Nadeau & Bengio: rho = n_test/n_train = {rho:.4f} | fator de variância = (1/{k} + {rho:.4f}) = {1/k + rho:.4f}")
-    print(f"   Ajuste de múltiplas comparações: Holm-Bonferroni (alpha = {alpha})")
-    print("═" * 118)
-    print(f"{'Comparação':<40}{'Δ média':>10}{'Cohen d':>10}{'p pareado':>12}{'p corrigido':>13}{'p Holm':>10}{'Wilcoxon':>10}{'Veredito':>12}")
-    print("═" * 118)
+    nome_teste = ("t-test pareado com correção de Nadeau & Bengio"
+                  if corrigir_kfold else "t-test pareado")
 
-    for c in sorted(comparacoes, key=lambda x: x["p_corrigido_holm"]):
+    print(f"\n🔬 {nome_teste.upper()} — {METRIC_LABELS.get(metrica, metrica)}")
+    print(f"   H0: os dois modelos têm o mesmo desempenho médio. "
+          f"Rejeitamos H0 quando p < {alpha}.")
+    n = len(comparacoes)
+    plural = "comparação" if n == 1 else "comparações"
+    print(f"   p ajustado = Holm-Bonferroni sobre {n} {plural} (o veredito usa esta coluna).")
+    print("═" * 96)
+    print(f"{'Comparação':<44}{'Δ':>10}{'t':>9}{'p':>10}{'p ajust.':>10}{'Veredito':>13}")
+    print("═" * 96)
+
+    for c in sorted(comparacoes, key=lambda x: x["p_ajustado"]):
         par = f"{c['modelo_a']} vs {c['modelo_b']}"
-        efeito = f"{c['cohen_d']:.2f}" if c["cohen_d"] is not None else "n/a"
-        veredito = "✅ signif." if c["significativo"] else "— n.s."
-        print(f"{par:<40}{c['diferenca_media']:>+10.4f}{efeito:>10}"
-              f"{c['p_pareado']:>12.4f}{c['p_corrigido']:>13.4f}"
-              f"{c['p_corrigido_holm']:>10.4f}{c['p_wilcoxon']:>10.4f}{veredito:>12}")
-    print("═" * 118)
+        veredito = "SIGNIFICATIVO" if c["significativo"] else "não signif."
+        print(f"{par:<44}{c['diferenca_media']:>+10.4f}{c['t']:>9.3f}"
+              f"{c['p_valor']:>10.4f}{c['p_ajustado']:>10.4f}{veredito:>13}")
+    print("═" * 96)
 
-    print("\n📌 Leitura:")
-    print("   Δ média > 0 significa que o primeiro modelo do par teve desempenho superior.")
-    print("   'p corrigido' (Nadeau & Bengio) é o veredito recomendado; 'p pareado' é o t-test")
-    print("   clássico, otimista porque ignora a sobreposição dos treinos entre folds.")
-
-    nao_normais = [c for c in comparacoes
-                   if not np.isnan(c["p_shapiro_normalidade"]) and c["p_shapiro_normalidade"] < 0.05]
-    if nao_normais:
-        print(f"\n⚠️  Shapiro-Wilk rejeitou normalidade das diferenças em {len(nao_normais)} par(es):")
-        for c in nao_normais:
-            print(f"     {c['modelo_a']} vs {c['modelo_b']} (p={c['p_shapiro_normalidade']:.4f}) "
-                  f"→ prefira o Wilcoxon (p={c['p_wilcoxon']:.4f}) nesse par.")
-    else:
-        print("\n✅ Shapiro-Wilk não rejeitou a normalidade das diferenças em nenhum par (t-test aplicável).")
+    print("\n📌 Como ler:")
+    print(f"   Δ > 0  → o primeiro modelo do par teve média maior nos {comparacoes[0]['n_folds']} folds.")
+    print("   SIGNIFICATIVO   → a diferença é maior que a variação entre folds; é improvável")
+    print("                     (< 5% de chance) que tenha surgido por acaso.")
+    print("   não signif.     → a diferença cabe dentro da variação natural entre folds;")
+    print("                     os dois modelos são indistinguíveis nestes dados.")
+    print("\n   Atenção: 'não significativo' NÃO prova que os modelos são iguais — significa")
+    print("   apenas que estes dados não sustentam a afirmação de que um é melhor.")
 
 
 def imprimir_latex(resultados, metricas, folds_comuns):
@@ -756,6 +552,10 @@ def main():
                         help="Mostra a tabela descritiva de todas as métricas disponíveis.")
     parser.add_argument("--alpha", type=float, default=0.05,
                         help="Nível de significância (padrão: 0.05).")
+    parser.add_argument("--corrigido", action="store_true",
+                        help="Usa a variante de Nadeau & Bengio (2003) do t-test pareado, que "
+                             "infla a variância para compensar a sobreposição dos treinos entre "
+                             "folds. Mais conservadora; o padrão é o t-test pareado clássico.")
     parser.add_argument("--rho", type=float, default=None,
                         help="Razão n_test/n_train da correção de Nadeau & Bengio "
                              "(padrão: 1/(k-1), o valor canônico para k-fold).")
@@ -774,7 +574,7 @@ def main():
                         help="Não deposita a cópia do relatório dentro da pasta de cada "
                              "varredura; grava apenas em reports/.")
     parser.add_argument("--pairwise-models", nargs="+", default=None, metavar="MODELO",
-                        help="Restringe o omnibus e os testes pareados a estes modelos. "
+                        help="Restringe os testes pareados a estes modelos. "
                              "A tabela descritiva (média ± desvio, IC 95%%) continua "
                              "cobrindo TODOS. Use para deixar baselines (ex.: zero-shot) "
                              "fora das comparações e não desperdiçar poder estatístico "
@@ -844,13 +644,9 @@ def main():
     else:
         resultados_testes = resultados
 
-    # Protocolo: primeiro a pergunta global (algum modelo difere?), depois os pares.
-    omnibus = teste_omnibus(resultados_testes, args.metric, folds_comuns)
-    nemenyi = nemenyi_posthoc(resultados_testes, args.metric, folds_comuns, alpha=args.alpha)
-    imprimir_omnibus(omnibus, nemenyi, args.metric)
-
-    comparacoes = comparar_pares(resultados_testes, args.metric, folds_comuns, rho, alpha=args.alpha)
-    imprimir_comparacoes(comparacoes, args.metric, args.alpha, rho, k)
+    comparacoes = comparar_pares(resultados_testes, args.metric, folds_comuns, rho,
+                                 alpha=args.alpha, corrigir_kfold=args.corrigido)
+    imprimir_comparacoes(comparacoes, args.metric, args.alpha, args.corrigido)
 
     if args.latex:
         imprimir_latex(resultados, metricas_finais, folds_comuns)
@@ -861,7 +657,6 @@ def main():
         "alpha": args.alpha,
         "n_folds_comuns": k,
         "folds_comuns": folds_comuns,
-        "rho_nadeau_bengio": rho,
         "modelos_nos_testes": sorted(resultados_testes),
         "modelos_apenas_descritiva": sorted(set(resultados) - set(resultados_testes)),
         "run_group_dir_por_modelo": grupos,
@@ -872,8 +667,10 @@ def main():
             }
             for m in sorted(resultados)
         },
-        "omnibus": omnibus,
-        "nemenyi_posthoc": nemenyi,
+        "teste": ("t-test pareado com correção de Nadeau & Bengio"
+                  if args.corrigido else "t-test pareado"),
+        # rho só faz sentido quando a correção de k-fold está ativa
+        **({"rho_nadeau_bengio": rho} if args.corrigido else {}),
         "comparacoes_pareadas": comparacoes,
     }
 
