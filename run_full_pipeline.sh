@@ -5,8 +5,9 @@
 #
 # USO
 #   ./run_full_pipeline.sh                    # todos os modelos (padrão)
-#   ./run_full_pipeline.sh resnet             # só ResNet50 + MobileNetV3-Large
-#   ./run_full_pipeline.sh yolo longformer    # só esses dois
+#   ./run_full_pipeline.sh resnet             # só ResNet50
+#   ./run_full_pipeline.sh mobilenet longformer yolo   # tudo, exceto ResNet50
+#   ./run_full_pipeline.sh resnet mobilenet   # ResNet50 + MobileNetV3-Large (os dois)
 #   ./run_full_pipeline.sh --skip-prep yolo   # pula a preparação dos dados
 #   ./run_full_pipeline.sh --help
 
@@ -15,16 +16,28 @@ set -e
 RAIZ_PROJETO="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$RAIZ_PROJETO"
 
-MODELOS_DISPONIVEIS=("yolo" "resnet" "longformer")
+# "resnet" e "mobilenet" são independentes um do outro — escolher um não
+# implica o outro (os dois vivem no mesmo finetunings/ResNet/main.py, mas cada
+# chave isola seu próprio modelo via CV_SOMENTE_MODELO). Para rodar os dois
+# juntos, selecione ambas: "./run_full_pipeline.sh resnet mobilenet".
+MODELOS_DISPONIVEIS=("yolo" "resnet" "mobilenet" "longformer")
 declare -A PASTA_DO_MODELO=(
     [yolo]="YOLO"
     [resnet]="ResNet"
+    [mobilenet]="ResNet"
     [longformer]="LongFormer"
 )
 declare -A DESCRICAO_DO_MODELO=(
     [yolo]="YOLO26x-cls"
-    [resnet]="ResNet50 + MobileNetV3-Large"
+    [resnet]="ResNet50"
+    [mobilenet]="MobileNetV3-Large"
     [longformer]="Longformer-base"
+)
+# Valor de CV_SOMENTE_MODELO para cada chave — é isso que isola cada modelo
+# dentro do EXPERIMENTOS de finetunings/ResNet/main.py.
+declare -A FILTRO_MODELO=(
+    [resnet]="resnet50"
+    [mobilenet]="mobilenet_v3_large"
 )
 
 PULAR_PREP=0
@@ -114,8 +127,9 @@ FALHARAM=()
 
 for chave in "${SELECIONADOS[@]}"; do
     pasta="${PASTA_DO_MODELO[$chave]}"
+    filtro="${FILTRO_MODELO[$chave]:-}"
     echo "[$(date +'%H:%M:%S')] Entrando em ${pasta}/ (${DESCRICAO_DO_MODELO[$chave]}) e iniciando main.py..."
-    (cd "$pasta" && python main.py)
+    (cd "$pasta" && CV_SOMENTE_MODELO="$filtro" python main.py)
     if [[ $? -ne 0 ]]; then
         echo "⚠️  ${pasta}/main.py terminou com erro — seguindo para o próximo modelo."
         FALHARAM+=("$chave")

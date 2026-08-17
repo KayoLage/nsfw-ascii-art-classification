@@ -16,12 +16,14 @@
     ],
     "modelos_nos_testes": [
         "mobilenet_v3_large",
-        "resnet50"
+        "resnet50",
+        "yolo26x-cls"
     ],
     "modelos_apenas_descritiva": [],
     "run_group_dir_por_modelo": {
         "mobilenet_v3_large": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/ResNet/runs/mobilenet_v3_large/runs_20260816_161918_10folds",
-        "resnet50": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/ResNet/runs/resnet50/runs_20260816_152809_10folds"
+        "resnet50": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/ResNet/runs/resnet50/runs_20260816_152809_10folds",
+        "yolo26x-cls": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/YOLO/runs/yolo26x-cls/runs_20260817_144112_10folds"
     },
     "descritiva": {
         "mobilenet_v3_large": {
@@ -71,6 +73,30 @@
                 "median": 0.9217252396166133,
                 "max": 0.9329073482428115
             }
+        },
+        "yolo26x-cls": {
+            "f1_macro": {
+                "n_folds": 10,
+                "mean": 0.8718568008184648,
+                "std": 0.026840513793267726,
+                "sem": 0.008487715715589176,
+                "ci95_low": 0.8526562539161755,
+                "ci95_high": 0.8910573477207542,
+                "min": 0.8388938280847877,
+                "median": 0.8644227104473847,
+                "max": 0.91473223887017
+            },
+            "accuracy": {
+                "n_folds": 10,
+                "mean": 0.9153067911853855,
+                "std": 0.017197630614867142,
+                "sem": 0.005438368310122215,
+                "ci95_low": 0.9030043473584037,
+                "ci95_high": 0.9276092350123673,
+                "min": 0.8945686900958466,
+                "median": 0.9119972147128697,
+                "max": 0.939297124600639
+            }
         }
     },
     "teste": "t-test pareado",
@@ -85,7 +111,33 @@
             "diferenca_std": 0.026422826806403128,
             "t": -1.8523587963853596,
             "p_valor": 0.09698621596436167,
-            "p_ajustado": 0.09698621596436167,
+            "p_ajustado": 0.290958647893085,
+            "significativo": false
+        },
+        {
+            "modelo_a": "mobilenet_v3_large",
+            "modelo_b": "yolo26x-cls",
+            "n_folds": 10,
+            "media_a": 0.8617011013161443,
+            "media_b": 0.8718568008184648,
+            "diferenca_media": -0.010155699502320693,
+            "diferenca_std": 0.021806393544263517,
+            "t": -1.4727397079385556,
+            "p_valor": 0.1749100702000519,
+            "p_ajustado": 0.3498201404001038,
+            "significativo": false
+        },
+        {
+            "modelo_a": "resnet50",
+            "modelo_b": "yolo26x-cls",
+            "n_folds": 10,
+            "media_a": 0.8771787288112586,
+            "media_b": 0.8718568008184648,
+            "diferenca_media": 0.005321927992793574,
+            "diferenca_std": 0.022853438301159552,
+            "t": 0.7364062150675139,
+            "p_valor": 0.4802369592530762,
+            "p_ajustado": 0.4802369592530762,
             "significativo": false
         }
     ]

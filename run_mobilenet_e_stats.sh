@@ -22,12 +22,10 @@ registrar "[fila] Job anterior concluído. Iniciando MobileNetV3-Large."
 eval "$(conda shell.bash hook)"
 conda activate venv
 
-# ---------------- MobileNetV3-Large (só ela, via CV_SOMENTE_MODELO) ----------------
+# ---------------- MobileNetV3-Large (só ela — chave própria em run_cv_pipeline.sh) ----------------
 registrar ">>> MobileNetV3-Large 10-fold (lr=3e-4)"
-export CV_SOMENTE_MODELO="mobilenet_v3_large"
-./run_cv_pipeline.sh --skip-prep resnet 2>&1 | tee -a "$LOG"
+./run_cv_pipeline.sh --skip-prep mobilenet 2>&1 | tee -a "$LOG"
 registrar "<<< MobileNetV3-Large terminou (exit=${PIPESTATUS[0]})"
-unset CV_SOMENTE_MODELO
 
 # ---------------- Análise estatística final ----------------
 registrar ">>> Análise estatística final (t-test pareado, 4 modelos treinados)"

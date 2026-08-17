@@ -11,8 +11,9 @@
 #
 # USO
 #   ./run_cv_pipeline.sh                    # todos os modelos (padrão)
-#   ./run_cv_pipeline.sh resnet             # só ResNet50 + MobileNetV3-Large
-#   ./run_cv_pipeline.sh yolo longformer    # só esses dois
+#   ./run_cv_pipeline.sh resnet              # só ResNet50
+#   ./run_cv_pipeline.sh mobilenet longformer yolo   # tudo, exceto ResNet50
+#   ./run_cv_pipeline.sh resnet mobilenet    # ResNet50 + MobileNetV3-Large (os dois, cada um isolado)
 #   ./run_cv_pipeline.sh --skip-prep yolo   # pula a materialização dos folds
 #   ./run_cv_pipeline.sh --help
 
@@ -21,17 +22,30 @@ set -e
 RAIZ_PROJETO="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$RAIZ_PROJETO"
 
-# Modelos disponíveis: chave -> "Pasta:Descrição"
-MODELOS_DISPONIVEIS=("resnet" "yolo" "longformer")
+# Modelos disponíveis. "resnet" e "mobilenet" são independentes um do outro —
+# escolher um não implica o outro (os dois vivem no mesmo finetunings/ResNet/
+# main.py, mas cada chave isola seu próprio modelo via CV_SOMENTE_MODELO, o
+# filtro suportado por esse main.py). Para rodar os dois juntos, selecione
+# ambas as chaves: "./run_cv_pipeline.sh resnet mobilenet".
+MODELOS_DISPONIVEIS=("resnet" "mobilenet" "yolo" "longformer")
 declare -A PASTA_DO_MODELO=(
     [resnet]="ResNet"
+    [mobilenet]="ResNet"
     [yolo]="YOLO"
     [longformer]="LongFormer"
 )
 declare -A DESCRICAO_DO_MODELO=(
-    [resnet]="ResNet50 + MobileNetV3-Large"
+    [resnet]="ResNet50"
+    [mobilenet]="MobileNetV3-Large"
     [yolo]="YOLO26x-cls"
     [longformer]="Longformer-base"
+)
+# Valor de CV_SOMENTE_MODELO para cada chave — é isso que isola cada modelo
+# dentro do EXPERIMENTOS de finetunings/ResNet/main.py. yolo/longformer não
+# usam essa variável (main.py deles não tem essa noção de "vários modelos").
+declare -A FILTRO_MODELO=(
+    [resnet]="resnet50"
+    [mobilenet]="mobilenet_v3_large"
 )
 
 N_FOLDS=10
@@ -57,9 +71,11 @@ Opções:
   -h, --help      Mostra esta ajuda
 
 Exemplos:
-  ./run_cv_pipeline.sh                  # tudo
-  ./run_cv_pipeline.sh resnet           # só ResNet50 + MobileNetV3
-  ./run_cv_pipeline.sh yolo longformer  # dois modelos
+  ./run_cv_pipeline.sh                             # tudo
+  ./run_cv_pipeline.sh resnet                      # só ResNet50
+  ./run_cv_pipeline.sh mobilenet longformer yolo    # tudo, exceto ResNet50
+  ./run_cv_pipeline.sh resnet mobilenet             # ResNet50 + MobileNetV3 (os dois)
+  ./run_cv_pipeline.sh yolo longformer              # dois modelos
 EOF
 }
 
@@ -128,8 +144,9 @@ FALHARAM=()
 
 for chave in "${SELECIONADOS[@]}"; do
     pasta="${PASTA_DO_MODELO[$chave]}"
+    filtro="${FILTRO_MODELO[$chave]:-}"
     echo "[$(date +'%H:%M:%S')] Entrando em ${pasta}/ (${DESCRICAO_DO_MODELO[$chave]}) e iniciando main.py..."
-    (cd "$pasta" && python main.py)
+    (cd "$pasta" && CV_SOMENTE_MODELO="$filtro" python main.py)
     if [[ $? -ne 0 ]]; then
         echo "⚠️  ${pasta}/main.py terminou com erro — seguindo para o próximo modelo."
         FALHARAM+=("$chave")

@@ -51,8 +51,8 @@ Os orquestradores em shell gerenciam o pipeline de ponta a ponta — da prepara�
 ```bash
 chmod +x run_full_pipeline.sh
 ./run_full_pipeline.sh                    # todos os modelos (padrão)
-./run_full_pipeline.sh resnet             # só ResNet50 + MobileNetV3-Large
-./run_full_pipeline.sh yolo longformer    # apenas um subconjunto
+./run_full_pipeline.sh resnet             # só ResNet50
+./run_full_pipeline.sh mobilenet longformer yolo  # tudo, exceto ResNet50
 ./run_full_pipeline.sh --skip-prep yolo   # sem regerar os dados
 ./run_full_pipeline.sh --help
 ```
@@ -62,13 +62,14 @@ chmod +x run_full_pipeline.sh
 ```bash
 chmod +x run_cv_pipeline.sh
 ./run_cv_pipeline.sh                      # todos os modelos (padrão)
-./run_cv_pipeline.sh resnet               # subconjunto
+./run_cv_pipeline.sh resnet               # só ResNet50
+./run_cv_pipeline.sh mobilenet longformer yolo    # tudo, exceto ResNet50
 ./run_cv_pipeline.sh --skip-prep yolo     # sem rematerializar os folds
 ./run_cv_pipeline.sh --n-folds 5          # número de folds diferente
 ./run_cv_pipeline.sh --help
 ```
 
-Os modelos aceitos por ambos são `resnet` (ResNet50 + MobileNetV3-Large), `yolo` e `longformer`. Sem argumentos, **todos** são executados. A falha de um modelo não interrompe os demais.
+Os modelos aceitos por ambos são `resnet` (só ResNet50), `mobilenet` (só MobileNetV3-Large), `yolo` e `longformer` — independentes entre si (para rodar ResNet50 e MobileNet juntos, passe as duas chaves: `resnet mobilenet`). Sem argumentos, **todos** são executados. A falha de um modelo não interrompe os demais.
 
 #### 3. Analise os Resultados da Validação Cruzada
 
