@@ -130,4 +130,4 @@ best_models/
 # Claude Code
 # =========================
 CLAUDE.md
-.claude/
+.claude/reports/cv_restante.log
