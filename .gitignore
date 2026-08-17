@@ -130,4 +130,7 @@ best_models/
 # Claude Code
 # =========================
 CLAUDE.md
-.claude/reports/cv_restante.log
+.claude
+
+# Log da execução em lote da validação cruzada
+reports/cv_restante.log
