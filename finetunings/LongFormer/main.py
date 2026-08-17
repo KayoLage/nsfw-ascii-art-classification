@@ -24,7 +24,7 @@ DATASET_PATH        = "../../data/dataset_txt"  # usado apenas fora do modo K-Fo
 EPOCHS              = 150
 WARMUP_EPOCHS       = 5
 LR_DEFAULT          = 5e-5
-WEIGHT_DECAY        = 5e-2
+WEIGHT_DECAY        = 1e-2  # confirmado com os hiperparâmetros originais do artigo (não é 5e-2)
 PATIENCE            = 40
 MAX_SEQUENCE_LENGTH = 4096
 

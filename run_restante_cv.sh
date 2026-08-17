@@ -1,55 +1,45 @@
 #!/bin/bash
-# Roda o que falta da validação cruzada, na ordem, num único processo:
-#   YOLO -> LongFormer -> Qwen2.5-7B (texto) -> Qwen2.5-VL-7B (visual) -> análise
-# ResNet50 e MobileNetV3-L já têm os 10 folds e são apenas reaproveitados.
+# Roda o que falta da validação cruzada, em sequência (compartilham a mesma GPU):
+#   1. LongFormer 10-fold (weight_decay corrigido para 1e-2)
+#   2. Zero-shot Qwen2.5-7B-Instruct (texto) — passada única sobre o dataset
 #
-# Os modelos Qwen são os 7B, para bater com a Tabela 1 do artigo submetido.
+# YOLO já tem os 10 folds completos e corretos (hiperparâmetros conferidos
+# contra o artigo em 2026-08-17) e NÃO é retreinado aqui.
+#
+# ATENÇÃO: mobilenet_v3_large também já tem 10 folds completos, mas foram
+# treinados com lr=5e-4 (o valor do ResNet50) em vez do lr=3e-4 confirmado do
+# artigo — esse bug foi corrigido no código, mas os resultados já salvos em
+# reports/test_metrics_mobilenet_v3_large_cv.json continuam com o valor errado
+# e precisam ser retreinados (rode: ./run_cv_pipeline.sh --skip-prep resnet).
+#
+# Os folds já estão materializados, por isso --skip-prep.
 
 RAIZ="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$RAIZ"
-
-eval "$(conda shell.bash hook)"
-conda activate venv
 
 LOG="$RAIZ/reports/cv_restante.log"
 mkdir -p "$RAIZ/reports"
 
 registrar() { echo "[$(date +'%F %T')] $*" | tee -a "$LOG"; }
 
-registrar "=== INICIO: YOLO + LongFormer + Qwen (texto/visual) ==="
+registrar "=== INICIO: LongFormer (weight_decay corrigido) -> Qwen texto ==="
 
-export PYTHONPATH="$RAIZ/finetunings"
+# ---------------- 1. LongFormer ----------------
+registrar ">>> [1/2] LongFormer 10-fold (weight_decay=1e-2)"
+./run_cv_pipeline.sh --skip-prep longformer 2>&1 | tee -a "$LOG"
+registrar "<<< [1/2] LongFormer terminou (exit=${PIPESTATUS[0]})"
 
-# ---------------- 1. YOLO (10 folds) ----------------
-registrar ">>> YOLO 10-fold"
-( cd finetunings/YOLO && python main.py ) >> "$LOG" 2>&1
-registrar "<<< YOLO terminou (exit=$?)"
-
-# ---------------- 2. LongFormer (10 folds) ----------------
-registrar ">>> LongFormer 10-fold"
-( cd finetunings/LongFormer && python main.py ) >> "$LOG" 2>&1
-registrar "<<< LongFormer terminou (exit=$?)"
-
-# ---------------- 3. Zero-shot texto ----------------
-registrar ">>> Qwen2.5-7B-Instruct (texto) — passada unica sobre o dataset"
+# ---------------- 2. Zero-shot texto ----------------
+# Baixa ~15 GB do Qwen2.5-7B na primeira execução.
+registrar ">>> [2/2] Zero-shot Qwen2.5-7B-Instruct (texto)"
+eval "$(conda shell.bash hook)"
+conda activate venv
 ( cd Zero-Shot_LLM && python3 zero_shot_kfold.py \
     --dominio texto --model Qwen/Qwen2.5-7B-Instruct \
-    --nome-modelo Qwen2.5-7B-Text ) >> "$LOG" 2>&1
-registrar "<<< zero-shot texto terminou (exit=$?)"
-
-# ---------------- 4. Zero-shot visual ----------------
-registrar ">>> Qwen2.5-VL-7B-Instruct (visual) — passada unica sobre o dataset"
-( cd Zero-Shot_LLM && python3 zero_shot_kfold.py \
-    --dominio visual --model Qwen/Qwen2.5-VL-7B-Instruct \
-    --nome-modelo Qwen2.5-7B-VLM ) >> "$LOG" 2>&1
-registrar "<<< zero-shot visual terminou (exit=$?)"
-
-# ---------------- 5. Análise estatística final ----------------
-# Pares só entre os modelos treinados; os zero-shot entram na descritiva.
-registrar ">>> Analise estatistica final"
-python3 test_kfold.py --metric f1_macro --all-metrics --latex \
-    --pairwise-models resnet50 mobilenet_v3_large yolo26x-cls longformer-base \
-    >> "$LOG" 2>&1
-registrar "<<< analise terminou (exit=$?)"
+    --nome-modelo Qwen2.5-7B-Text ) 2>&1 | tee -a "$LOG"
+registrar "<<< [2/2] zero-shot texto terminou (exit=${PIPESTATUS[0]})"
 
 registrar "=== FIM ==="
+registrar "Resultados: reports/test_metrics_*_cv.json"
+registrar "ATENCAO: mobilenet_v3_large ainda precisa ser retreinada (lr estava errado)."
+registrar "Analise:    python3 test_kfold.py --all-metrics --latex"

@@ -68,12 +68,22 @@ EXPERIMENTOS = [
         "model_name": "mobilenet_v3_large",
         "unfreeze": -1,
         "batch": 32,
-        "lr": 5e-4,
+        "lr": 3e-4,  # confirmado com os hiperparâmetros originais do artigo (não é 5e-4 do ResNet50)
         "img_res": 224,
         "loss_type": "ce",
     },
 
 ]
+
+# Restringe a EXPERIMENTOS a um único model_name, no mesmo padrão do CV_N_FOLDS:
+# útil para retreinar apenas um modelo (ex.: depois de corrigir um hiperparâmetro
+# de um deles) sem reprocessar o outro, que já é determinístico (seed fixa) e não
+# mudou. Sem a env var, roda a lista inteira como sempre.
+_SOMENTE_MODELO = os.environ.get("CV_SOMENTE_MODELO")
+if _SOMENTE_MODELO:
+    EXPERIMENTOS = [e for e in EXPERIMENTOS if e["model_name"] == _SOMENTE_MODELO]
+    if not EXPERIMENTOS:
+        raise SystemExit(f"❌ CV_SOMENTE_MODELO='{_SOMENTE_MODELO}' não bate com nenhum model_name em EXPERIMENTOS.")
 
 if __name__ == "__main__":
     print("============================================================")
