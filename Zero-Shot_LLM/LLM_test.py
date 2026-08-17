@@ -102,6 +102,108 @@ def extrair_confianca_e_classe(logits, tokenizer):
     
     return pred_class, confianca, probs, token_real_ganhador
 
+def carregar_modelo_e_processador(target_model, dominio):
+    """
+    Carrega o checkpoint no formato certo para o domínio e devolve
+    (model, processor, tokenizer). Extraído de main() para que a avaliação
+    K-Fold (zero_shot_kfold.py) reutilize exatamente o mesmo carregamento,
+    em vez de manter uma segunda cópia que pode divergir.
+    """
+    # Inicialização Otimizada para o hardware da RTX 5090 (BF16 Nativo + SDPA Nativo do Torch)
+    print(f"📦 Carregando {target_model} em bfloat16 puro...")
+    if dominio == "texto":
+        tokenizer = AutoTokenizer.from_pretrained(target_model)
+        model = AutoModelForCausalLM.from_pretrained(
+            target_model,
+            dtype=torch.bfloat16,
+            device_map="auto",
+            attn_implementation="sdpa"  # usa o motor nativo do PyTorch
+        )
+        processor = tokenizer
+    else:
+        model = AutoModelForImageTextToText.from_pretrained(
+            target_model,
+            dtype=torch.bfloat16,
+            device_map="auto",
+            attn_implementation="sdpa"
+        )
+        processor = AutoProcessor.from_pretrained(target_model)
+        tokenizer = processor.tokenizer
+
+    return model, processor, tokenizer
+
+
+def inferir_instancia(model, processor, tokenizer, prompt_base, file_path, dominio):
+    """
+    Roda a inferência zero-shot de UMA instância e devolve
+    (pred_class, confianca, probs) — ou None se a amostra não pôde ser avaliada.
+
+    Mantém o fallback de truncagem em caso de OOM na GPU (domínio texto), que é
+    o que permite processar as ASCII arts mais longas do dataset.
+    """
+    tentar_com_truncagem = False
+    ascii_raw = ""
+
+    if dominio == "texto":
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            ascii_raw = f.read()
+
+    try:
+        if dominio == "texto":
+            prompt_final = prompt_base.replace("[ASCII_ART]", ascii_raw)
+            messages = [{"role": "user", "content": prompt_final}]
+            text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            inputs = processor([text], return_tensors="pt").to(model.device)
+        else:
+            prompt_final = prompt_base.replace("[ASCII_ART]", "(Analise a imagem abaixo fornecida)")
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": str(Path(file_path).resolve())},
+                        {"type": "text", "text": prompt_final},
+                    ],
+                }
+            ]
+            text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            image_inputs, video_inputs = process_vision_info(messages)
+            inputs = processor(text=[text], images=image_inputs, videos=video_inputs,
+                               padding=True, return_tensors="pt").to(model.device)
+
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+    except RuntimeError as e:
+        if "CUDA out of memory" in str(e) and dominio == "texto":
+            tqdm.write(f"⚠️ OOM em {Path(file_path).name}. Liberando cache e truncando...")
+            tentar_com_truncagem = True
+        else:
+            tqdm.write(f"❌ Erro irrecuperável em {Path(file_path).name}: {e}")
+            return None
+
+    if tentar_com_truncagem:
+        try:
+            torch.cuda.empty_cache()
+            ascii_truncado = ascii_raw[:3500] + "\n[Texto truncado por limitação de contexto]"
+            prompt_final = prompt_base.replace("[ASCII_ART]", ascii_truncado)
+            messages = [{"role": "user", "content": prompt_final}]
+            text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            inputs = processor([text], return_tensors="pt").to(model.device)
+            with torch.no_grad():
+                outputs = model(**inputs)
+        except Exception as e_fallback:
+            tqdm.write(f"❌ Falha persistente com truncagem em {Path(file_path).name}: {e_fallback}")
+            return None
+
+    try:
+        logits = outputs.logits[0, -1, :]
+        pred_class, confianca, probs, _token_real = extrair_confianca_e_classe(logits, tokenizer)
+        return pred_class, confianca, probs
+    except Exception as e_post:
+        tqdm.write(f"⚠️ Erro pós-inferência em {Path(file_path).name}: {e_post}")
+        return None
+
+
 def main():
     args = parse_args()
     prompt_base = carregar_prompt_base()
@@ -134,26 +236,7 @@ def main():
         print(f"❌ Nenhuma instância encontrada em {base_test_path} para o domínio especificado.")
         return
 
-    # Inicialização Otimizada para o hardware da RTX 5090 (BF16 Nativo + SDPA Nativo do Torch)
-    print(f"📦 Carregando {target_model} em bfloat16 puro...")
-    if args.dominio == "texto":
-        tokenizer = AutoTokenizer.from_pretrained(target_model)
-        model = AutoModelForCausalLM.from_pretrained(
-            target_model, 
-            dtype=torch.bfloat16, 
-            device_map="auto",
-            attn_implementation="sdpa"  # 👈 Mude aqui (usa o motor nativo do PyTorch)
-        )
-        processor = tokenizer
-    else:
-        model = AutoModelForImageTextToText.from_pretrained(
-            target_model, 
-            dtype=torch.bfloat16, 
-            device_map="auto",
-            attn_implementation="sdpa"  # 👈 Mude aqui também
-        )
-        processor = AutoProcessor.from_pretrained(target_model)
-        tokenizer = processor.tokenizer
+    model, processor, tokenizer = carregar_modelo_e_processador(target_model, args.dominio)
 
     y_true, y_pred, y_score = [], [], []
 

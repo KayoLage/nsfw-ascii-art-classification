@@ -773,6 +773,12 @@ def main():
     parser.add_argument("--sem-copia-nas-runs", action="store_true",
                         help="Não deposita a cópia do relatório dentro da pasta de cada "
                              "varredura; grava apenas em reports/.")
+    parser.add_argument("--pairwise-models", nargs="+", default=None, metavar="MODELO",
+                        help="Restringe o omnibus e os testes pareados a estes modelos. "
+                             "A tabela descritiva (média ± desvio, IC 95%%) continua "
+                             "cobrindo TODOS. Use para deixar baselines (ex.: zero-shot) "
+                             "fora das comparações e não desperdiçar poder estatístico "
+                             "com a correção de múltiplas comparações.")
     args = parser.parse_args()
 
     print("=" * 70)
@@ -821,12 +827,29 @@ def main():
 
     imprimir_descritiva(resultados, metricas_finais, folds_comuns)
 
+    # A descritiva cobre todos os modelos; os testes de significância podem ser
+    # restritos a um subconjunto (ex.: só os treinados, deixando baselines
+    # zero-shot de fora — ver --pairwise-models).
+    if args.pairwise_models:
+        desconhecidos = [m for m in args.pairwise_models if m not in resultados]
+        if desconhecidos:
+            sys.exit(f"❌ Modelo(s) não encontrado(s) em {args.reports_dir}: {', '.join(desconhecidos)}\n"
+                     f"   Disponíveis: {', '.join(sorted(resultados))}")
+        resultados_testes = {m: resultados[m] for m in args.pairwise_models}
+        fora = sorted(set(resultados) - set(args.pairwise_models))
+        print(f"\n🎯 Testes de significância restritos a {len(resultados_testes)} modelo(s): "
+              f"{', '.join(sorted(resultados_testes))}")
+        if fora:
+            print(f"   Fora das comparações (mas presentes na tabela descritiva): {', '.join(fora)}")
+    else:
+        resultados_testes = resultados
+
     # Protocolo: primeiro a pergunta global (algum modelo difere?), depois os pares.
-    omnibus = teste_omnibus(resultados, args.metric, folds_comuns)
-    nemenyi = nemenyi_posthoc(resultados, args.metric, folds_comuns, alpha=args.alpha)
+    omnibus = teste_omnibus(resultados_testes, args.metric, folds_comuns)
+    nemenyi = nemenyi_posthoc(resultados_testes, args.metric, folds_comuns, alpha=args.alpha)
     imprimir_omnibus(omnibus, nemenyi, args.metric)
 
-    comparacoes = comparar_pares(resultados, args.metric, folds_comuns, rho, alpha=args.alpha)
+    comparacoes = comparar_pares(resultados_testes, args.metric, folds_comuns, rho, alpha=args.alpha)
     imprimir_comparacoes(comparacoes, args.metric, args.alpha, rho, k)
 
     if args.latex:
@@ -839,6 +862,8 @@ def main():
         "n_folds_comuns": k,
         "folds_comuns": folds_comuns,
         "rho_nadeau_bengio": rho,
+        "modelos_nos_testes": sorted(resultados_testes),
+        "modelos_apenas_descritiva": sorted(set(resultados) - set(resultados_testes)),
         "run_group_dir_por_modelo": grupos,
         "descritiva": {
             m: {
