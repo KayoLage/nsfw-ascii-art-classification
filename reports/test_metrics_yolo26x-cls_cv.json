@@ -1,6 +1,5 @@
 {
     "n_folds": 10,
-    "run_group_dir": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/YOLO/runs/yolo26x-cls/runs_20260817_144112_10folds",
     "folds": [
         {
             "model_architecture": "yolo26x-cls",
@@ -133,14 +132,14 @@
             "fold": 9
         }
     ],
-    "f1_macro_mean": 0.8718568008184648,
-    "f1_macro_std": 0.026840513793267726,
-    "accuracy_mean": 0.9153067911853855,
-    "accuracy_std": 0.017197630614867142,
     "f1_class_0_mean": 0.9463814925016123,
     "f1_class_0_std": 0.01095342168790042,
     "f1_class_1_mean": 0.7973321091353178,
     "f1_class_1_std": 0.043609608565786495,
+    "f1_macro_mean": 0.8718568008184648,
+    "f1_macro_std": 0.026840513793267726,
+    "accuracy_mean": 0.9153067911853855,
+    "accuracy_std": 0.017197630614867142,
     "precision_class_0_mean": 0.9399609500292014,
     "precision_class_0_std": 0.020836339398232588,
     "precision_class_1_mean": 0.8280076103316931,
@@ -150,5 +149,6 @@
     "recall_class_1_mean": 0.7766022827041265,
     "recall_class_1_std": 0.08339242779336978,
     "roc_auc_mean": 0.945575494486109,
-    "roc_auc_std": 0.02432936152447434
+    "roc_auc_std": 0.02432936152447434,
+    "run_group_dir": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/YOLO/runs/yolo26x-cls/runs_20260818_104920_10folds"
 }

@@ -487,16 +487,16 @@ def imprimir_comparacoes(comparacoes, metrica, alpha, corrigir_kfold):
     n = len(comparacoes)
     plural = "comparação" if n == 1 else "comparações"
     print(f"   p ajustado = Holm-Bonferroni sobre {n} {plural} (o veredito usa esta coluna).")
-    print("═" * 96)
-    print(f"{'Comparação':<44}{'Δ':>10}{'t':>9}{'p':>10}{'p ajust.':>10}{'Veredito':>13}")
-    print("═" * 96)
+    print("═" * 98)
+    print(f"{'Comparação':<44}{'Δ':>10}{'t':>9}{'p':>10}{'p ajust.':>10}{'Veredito':>15}")
+    print("═" * 98)
 
     for c in sorted(comparacoes, key=lambda x: x["p_ajustado"]):
         par = f"{c['modelo_a']} vs {c['modelo_b']}"
         veredito = "SIGNIFICATIVO" if c["significativo"] else "não signif."
         print(f"{par:<44}{c['diferenca_media']:>+10.4f}{c['t']:>9.3f}"
-              f"{c['p_valor']:>10.4f}{c['p_ajustado']:>10.4f}{veredito:>13}")
-    print("═" * 96)
+              f"{c['p_valor']:>10.4f}{c['p_ajustado']:>10.4f}{veredito:>15}")
+    print("═" * 98)
 
     print("\n📌 Como ler:")
     print(f"   Δ > 0  → o primeiro modelo do par teve média maior nos {comparacoes[0]['n_folds']} folds.")
