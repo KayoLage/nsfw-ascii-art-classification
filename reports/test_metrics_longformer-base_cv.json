@@ -1,0 +1,37 @@
+{
+    "n_folds": 1,
+    "run_group_dir": "/home/kayo-lage/WebMedia_2026_ASCII_Art/finetunings/LongFormer/runs/longformer-base/runs_20260817_184206_10folds",
+    "folds": [
+        {
+            "model_architecture": "longformer-base",
+            "f1_class_0": 0.9309664694280079,
+            "f1_class_1": 0.7058823529411765,
+            "f1_macro": 0.8184244111845922,
+            "accuracy": 0.8881789137380192,
+            "precision_class_0": 0.9042145593869731,
+            "precision_class_1": 0.8076923076923077,
+            "recall_class_0": 0.959349593495935,
+            "recall_class_1": 0.6268656716417911,
+            "roc_auc": null,
+            "fold": 0
+        }
+    ],
+    "f1_macro_mean": 0.8184244111845922,
+    "f1_macro_std": 0.0,
+    "accuracy_mean": 0.8881789137380192,
+    "accuracy_std": 0.0,
+    "f1_class_0_mean": 0.9309664694280079,
+    "f1_class_0_std": 0.0,
+    "f1_class_1_mean": 0.7058823529411765,
+    "f1_class_1_std": 0.0,
+    "precision_class_0_mean": 0.9042145593869731,
+    "precision_class_0_std": 0.0,
+    "precision_class_1_mean": 0.8076923076923077,
+    "precision_class_1_std": 0.0,
+    "recall_class_0_mean": 0.959349593495935,
+    "recall_class_0_std": 0.0,
+    "recall_class_1_mean": 0.6268656716417911,
+    "recall_class_1_std": 0.0,
+    "roc_auc_mean": null,
+    "roc_auc_std": null
+}
