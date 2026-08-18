@@ -18,8 +18,7 @@ Pipeline completo de benchmark para classificar arte baseada em texto (ASCII Art
 ├── Zero-Shot_LLM/             # Avaliação Zero-Shot com modelos Qwen2.5 (texto e VLM)
 ├── reports/                   # Métricas sintetizadas e análise estatística
 ├── test_kfold.py              # Estatística e testes de significância sobre a validação cruzada
-├── run_full_pipeline.sh       # Orquestrador do split único (70/20/10)
-├── run_cv_pipeline.sh         # Orquestrador da validação cruzada 10-fold
+├── run.sh                     # Orquestrador único: split único ou validação cruzada, seleção de modelos
 ├── set_global_seed.py         # Semente global para reprodutibilidade determinística
 └── environment.yml            # Configuração do ambiente Conda
 ```
@@ -40,40 +39,31 @@ conda env create -f environment.yml
 conda activate venv
 ```
 
-> O ambiente usado pelos dois orquestradores (`run_full_pipeline.sh` e `run_cv_pipeline.sh`) é o **`venv`**.
+> O ambiente usado por `run.sh` é o **`venv`**.
 
 #### 2. Execute o Pipeline
 
-Os orquestradores em shell gerenciam o pipeline de ponta a ponta — da preparação dos dados ao treinamento e avaliação sequencial das arquiteturas.
-
-**Split único (70/20/10):**
+Um único script orquestra tudo — preparação dos dados, split único ou validação cruzada, e treino/avaliação das arquiteturas escolhidas.
 
 ```bash
-chmod +x run_full_pipeline.sh
-./run_full_pipeline.sh                    # todos os modelos (padrão)
-./run_full_pipeline.sh resnet             # só ResNet50
-./run_full_pipeline.sh mobilenet longformer yolo  # tudo, exceto ResNet50
-./run_full_pipeline.sh --skip-prep yolo   # sem regerar os dados
-./run_full_pipeline.sh --help
+chmod +x run.sh
+./run.sh                                    # menu interativo (pergunta modo e modelos)
+./run.sh cv                                 # validação cruzada, todos os modelos
+./run.sh cv mobilenet longformer yolo       # validação cruzada, tudo exceto ResNet50
+./run.sh split resnet                       # split único (70/20/10), só ResNet50
+./run.sh --skip-prep cv yolo                # sem regerar os dados/folds
+./run.sh --n-folds 5 cv                     # k diferente (só em modo cv)
+./run.sh --foreground cv longformer         # roda preso ao terminal, sem desacoplar
+./run.sh --help
 ```
 
-**Validação cruzada 10-fold estratificada:**
+Os modelos aceitos são `resnet` (só ResNet50), `mobilenet` (só MobileNetV3-Large), `yolo` e `longformer` — independentes entre si, mesmo os dois primeiros vivendo no mesmo `finetunings/ResNet/main.py` (para rodar ResNet50 e MobileNet juntos, passe as duas chaves: `resnet mobilenet`). Sem modelos explícitos, **todos** são executados. A falha de um modelo não interrompe os demais.
 
-```bash
-chmod +x run_cv_pipeline.sh
-./run_cv_pipeline.sh                      # todos os modelos (padrão)
-./run_cv_pipeline.sh resnet               # só ResNet50
-./run_cv_pipeline.sh mobilenet longformer yolo    # tudo, exceto ResNet50
-./run_cv_pipeline.sh --skip-prep yolo     # sem rematerializar os folds
-./run_cv_pipeline.sh --n-folds 5          # número de folds diferente
-./run_cv_pipeline.sh --help
-```
-
-Os modelos aceitos por ambos são `resnet` (só ResNet50), `mobilenet` (só MobileNetV3-Large), `yolo` e `longformer` — independentes entre si (para rodar ResNet50 e MobileNet juntos, passe as duas chaves: `resnet mobilenet`). Sem argumentos, **todos** são executados. A falha de um modelo não interrompe os demais.
+Por padrão o treino roda **desacoplado** da sessão atual (`setsid`, sem nada gravado em disco): se o terminal, o SSH ou o tmux caírem, o treino continua rodando. Use `--foreground` para acompanhar ao vivo, presa ao terminal; sem isso, acompanhe inspecionando `finetunings/*/runs/` diretamente (quantos folds cada modelo já completou) ou rode `test_kfold.py --from-runs` a qualquer momento para reconstruir os agregados a partir do que já estiver em disco.
 
 #### 3. Analise os Resultados da Validação Cruzada
 
-Ao final, `run_cv_pipeline.sh` já dispara a análise estatística. Para rodá-la manualmente a qualquer momento:
+Ao final de `./run.sh cv`, a análise estatística já roda automaticamente. Para rodá-la manualmente a qualquer momento:
 
 ```bash
 python3 test_kfold.py                     # métrica padrão: f1_macro
