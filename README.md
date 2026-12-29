@@ -1,4 +1,4 @@
-# Trabalho de IA - NSFW ASCII Art Detection
+# Trabalho de IA - NSFW ASCII Art Classification
 
 > 📄 **Este projeto deu origem a um artigo publicado no WebMedia 2026:** [Arte ou Abuso? Uma Abordagem Comparativa para Classificação de ASCII Art NSFW na Steam](https://sol.sbc.org.br/index.php/webmedia/article/view/46082). O código do artigo, com validação cruzada e testes de significância, está na branch [`webmedia26`](../../tree/webmedia26). Esta branch (`main`) contém o trabalho original da disciplina de IA.
 
