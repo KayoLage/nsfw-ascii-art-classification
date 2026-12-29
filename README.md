@@ -1,5 +1,7 @@
 # NSFW ASCII Art Detection
 
+> 📄 **Código do artigo publicado no WebMedia 2026:** [Arte ou Abuso? Uma Abordagem Comparativa para Classificação de ASCII Art NSFW na Steam](https://sol.sbc.org.br/index.php/webmedia/article/view/46082). Esta branch (`webmedia26`) estende o trabalho original da disciplina de IA, disponível na branch [`main`](../../tree/main).
+
 Pipeline completo de benchmark para classificar arte baseada em texto (ASCII Art) como **NSFW** (Not Safe For Work) ou **SFW** (Safe For Work). O projeto avalia e compara arquiteturas de Deep Learning de Visão Computacional 2D, um Transformer de texto e baselines Zero-Shot com LLM/VLM — todos medidos pelo mesmo motor de métricas, de modo que os resultados são diretamente comparáveis.
 
 ---
@@ -84,3 +86,20 @@ Saídas em `reports/kfold_statistical_analysis.json`, com uma cópia dentro da p
 ---
 
 ### [Download dos modelos treinados e dos dados originais](https://drive.google.com/drive/folders/1bcZPS_DbrDhuhUAi6OMl-m46PUQ5E_UB?usp=drive_link)
+
+---
+
+### 📚 Como Citar
+
+```bibtex
+@inproceedings{lage2026arte,
+  title     = {Arte ou Abuso? Uma Abordagem Comparativa para Classificação de ASCII Art NSFW na Steam},
+  author    = {Lage, Kayo M. and Fernandes, Thúlio M. O. and Gibrim, Paula T. M. and Ribeiro, Marcus V. G. and Silva, Michel M. and Melo, Philipe de F. and Reis, Julio C. S.},
+  booktitle = {Brazilian Symposium on Multimedia and the Web (WebMedia)},
+  year      = {2026},
+  pages     = {104--113},
+  publisher = {SBC},
+  doi       = {10.5753/webmedia.2026.30982},
+  url       = {https://sol.sbc.org.br/index.php/webmedia/article/view/46082}
+}
+```
