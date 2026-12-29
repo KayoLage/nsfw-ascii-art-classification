@@ -16,6 +16,7 @@ Este repositório contém o pipeline completo de benchmark para classificar arte
 │   ├── ResNet/                # Pipeline de visão para ResNet50 e MobileNetV3 Large
 │   ├── YOLO/                  # Pipeline de classificação utilizando a arquitetura YOLO
 │   └── LongFormer/            # Pipeline de NLP baseado no Longformer-base-4096
+├── MLP_BoVW/                  # Notebook da abordagem clássica (Bag of Visual Words + MLP)
 ├── Zero-Shot_LLM/             # Scripts de avaliação Zero-Shot utilizando modelos Qwen2.5 (Text e VLM)
 ├── reports/                   # Relatórios com os resultados e métricas sintetizadas do projeto
 ├── set_global_seed.py         # Script raiz para garantia de reprodutibilidade determinística
@@ -43,7 +44,7 @@ Para disparar todos os experimentos configurados de uma vez, basta executar:
 
 ```
 chmod +x run_full_pipeline.sh # da acesso ao .sh
-run_full_pipeline.sh
+./run_full_pipeline.sh
 ```
 
 ### [Download dos modelos treinados e dos dados originais](https://drive.google.com/drive/folders/1bcZPS_DbrDhuhUAi6OMl-m46PUQ5E_UB?usp=drive_link)
